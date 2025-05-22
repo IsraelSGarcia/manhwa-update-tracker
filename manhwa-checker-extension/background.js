@@ -322,6 +322,93 @@ async function parseLatestChapterFromSite(htmlContent, item) {
   return null; // If neither selector nor generic search yields a result
 }
 
+// New function to get the latest chapter read from browser history for a specific series URL
+async function getChapterFromHistory(seriesUrl, seriesTitle) {
+    if (typeof browser === "undefined" || typeof browser.history === "undefined") {
+        console.warn("[ManhwaChecker-BG] History API not available. Cannot fetch chapter from history.");
+        return null;
+    }
+
+    let highestChapterFromHistory = null;
+    try {
+        const urlObj = new URL(seriesUrl);
+        const baseDomain = urlObj.hostname;
+        let searchText = seriesUrl; // Default search text
+
+        // For Bato.to, the series URL might not be present in chapter history titles/URLs directly,
+        // but the series title likely is. Chapter URLs are often like /chapter/[id].
+        if (baseDomain.includes("bato.to")) {
+            // Use a key part of the title if available, otherwise fallback to domain or a more generic part of title.
+            // This is to increase chances of finding history entries like "Series Title - Chapter X"
+            // when chapter URLs are just /chapter/id.
+            searchText = seriesTitle ? seriesTitle.split(' ').slice(0, 3).join(' ') : baseDomain; // Use first 3 words of title or domain
+            console.log(`[ManhwaChecker-BG] History Check: Using Bato.to specific search text: "${searchText}" for series "${seriesTitle}"`);
+        }
+
+        const historyItems = await browser.history.search({
+            text: searchText, 
+            maxResults: 1000, 
+            startTime: 0 
+        });
+
+        const chapterRegex = /(?:chapter|ch|ep|episode|capitulo|cap|ตอนที่|ตอน)[\s\-\/_]*(\d+(\.\d+)?)/gi;
+        let potentialChapters = [];
+
+        for (const hItem of historyItems) {
+            // Only consider items that are likely related to the specific series URL or title.
+            const itemTitleLower = seriesTitle.toLowerCase();
+            const hItemTitleLower = (hItem.title || '').toLowerCase();
+
+            // If using a broad search text (like for Bato.to using parts of title),
+            // ensure the history item's title genuinely matches the series title we are looking for.
+            // Also, ensure it contains a chapter-like keyword before trying to parse.
+            if (!hItemTitleLower.includes(itemTitleLower.substring(0, Math.min(itemTitleLower.length, 15))) && // Match at least first 15 chars of title
+                !hItemTitleLower.includes(baseDomain.split('.')[0])) { // Or at least the main part of the domain name in title
+                 // console.log(`[ManhwaChecker-BG] History Check: Skipping history item (title mismatch): "${hItem.title}" for series "${seriesTitle}"`);
+                continue;
+            }
+            
+            const textsToParse = [];
+            if (hItem.title) {
+                textsToParse.push(hItem.title);
+            }
+
+            // For non-Bato sites, also consider the URL for parsing chapter numbers.
+            // For Bato sites, we strictly use the title (already pushed) to avoid parsing chapter IDs from URLs.
+            if (hItem.url && !baseDomain.includes("bato.to")) {
+                textsToParse.push(hItem.url);
+            }
+            
+            if (textsToParse.length === 0) {
+                // console.log(`[ManhwaChecker-BG] History Check: No text (title/URL) to parse for ${hItem.url} associated with ${seriesTitle}`);
+                continue;
+            }
+
+            for (const currentText of textsToParse) {
+                chapterRegex.lastIndex = 0; // Reset regex state for each new text
+                let match;
+                while ((match = chapterRegex.exec(currentText)) !== null) {
+                    const chapterNum = parseFloat(match[1]);
+                    if (!isNaN(chapterNum)) {
+                        potentialChapters.push(chapterNum);
+                    }
+                }
+            }
+        }
+
+        if (potentialChapters.length > 0) {
+            highestChapterFromHistory = Math.max(...potentialChapters);
+            console.log(`[ManhwaChecker-BG] History Check: For ${seriesTitle}, found highest chapter ${highestChapterFromHistory} in recent history.`);
+        } else {
+            console.log(`[ManhwaChecker-BG] History Check: For ${seriesTitle}, no specific chapter numbers found in recent history for URL ${seriesUrl}.`);
+        }
+
+    } catch (e) {
+        console.error(`[ManhwaChecker-BG] Error searching history for ${seriesTitle} (${seriesUrl}):`, e);
+    }
+    return highestChapterFromHistory;
+}
+
 async function fetchUserLastReadChapterFromSite(item) {
    if (!item.siteConfig.userProgress || item.siteConfig.userProgress.type === 'none') {
     return null; // Not configured or disabled for this site
@@ -384,19 +471,36 @@ async function checkAllManhwa() {
     const item = manhwaList[i];
     console.log(`[ManhwaChecker-BG] Checking ${item.title}...`);
 
-    // Fetch user progress from site (if configured) - this part can remain if desired for auto-updating lastReadChapter
+    // Step 1: Update item.lastReadChapter from browser history if a newer chapter is found
+    let lastReadChapterBeforeHistoryCheck = item.lastReadChapter;
     try {
-      const userProgressOnSite = await fetchUserLastReadChapterFromSite(item);
-      if (userProgressOnSite !== null && userProgressOnSite > item.lastReadChapter) {
-        console.log(`[ManhwaChecker-BG] Updating ${item.title} lastReadChapter from site data: ${userProgressOnSite}`);
-        item.lastReadChapter = userProgressOnSite;
-        // Note: This change to item.lastReadChapter will be saved later if saveManhwaList is called with the modified list
+        const chapterFromHistory = await getChapterFromHistory(item.url, item.title);
+        if (chapterFromHistory !== null && chapterFromHistory > item.lastReadChapter) {
+            console.log(`[ManhwaChecker-BG] History Update: For ${item.title}, updating stored lastReadChapter from ${item.lastReadChapter} to ${chapterFromHistory} based on history.`);
+            manhwaList[i].lastReadChapter = chapterFromHistory; // Update the item in the list directly
+        } else if (chapterFromHistory !== null) {
+            console.log(`[ManhwaChecker-BG] History Check: For ${item.title}, chapter from history (${chapterFromHistory}) is not newer than stored (${item.lastReadChapter}). No update to stored value from history.`);
+        }
+    } catch (e) {
+        console.error(`[ManhwaChecker-BG] Error checking history for ${item.title}:`, e);
+    }
+    // The effectiveLastReadChapter for this check is now simply item.lastReadChapter, which might have just been updated by history.
+    let effectiveLastReadChapter = manhwaList[i].lastReadChapter; 
+
+    // Step 2: Fetch user progress from site (if configured) - this is separate
+    // This can further update item.lastReadChapter if the site itself has newer progress.
+    try {
+      const userProgressOnSite = await fetchUserLastReadChapterFromSite(item); // item here still refers to manhwaList[i]
+      if (userProgressOnSite !== null && userProgressOnSite > manhwaList[i].lastReadChapter) {
+        console.log(`[ManhwaChecker-BG] Site Progress Update: For ${item.title}, updating stored lastReadChapter from ${manhwaList[i].lastReadChapter} to ${userProgressOnSite} based on site data.`);
+        manhwaList[i].lastReadChapter = userProgressOnSite; // Update the item in the list
+        effectiveLastReadChapter = userProgressOnSite; // Also update effective for this check if site is even newer
       }
     } catch (e) {
-        console.error(`[ManhwaChecker-BG] Error fetching user progress for ${item.title}:`, e);
-        // Continue checking even if user progress fetch fails
+        console.error(`[ManhwaChecker-BG] Error fetching user progress from site for ${item.title}:`, e);
     }
 
+    // Step 3: Fetch HTML from the live site
     const htmlContent = await fetchHtml(item.url);
     if (!htmlContent) {
       console.error(`[ManhwaChecker-BG] Failed to fetch HTML for ${item.title} at ${item.url}`);
@@ -404,28 +508,30 @@ async function checkAllManhwa() {
       continue;
     }
 
+    // Step 4: Parse the latest chapter available on the site
     const latestChapterOnSite = await parseLatestChapterFromSite(htmlContent, item);
 
+    // Step 5: Compare and store update if new chapter found
     if (latestChapterOnSite !== null) {
-      console.log(`[ManhwaChecker-BG] Site: ${item.title}, Latest: ${latestChapterOnSite}, You Read: ${item.lastReadChapter}`);
-      if (latestChapterOnSite > item.lastReadChapter) {
+      console.log(`[ManhwaChecker-BG] Site: ${item.title}, Latest: ${latestChapterOnSite}, You Read (effective): ${effectiveLastReadChapter}`);
+      if (latestChapterOnSite > effectiveLastReadChapter) {
         updatesFound++;
         newChapterDetails.push({
           id: item.id,
           title: item.title,
           url: item.url,
-          lastReadChapter: item.lastReadChapter,
+          lastReadChapter: effectiveLastReadChapter, // Use effectiveLastReadChapter for the update notification
           latestChapterOnSite: latestChapterOnSite
         });
-        console.log(`[ManhwaChecker-BG] New chapter found for ${item.title}: ${latestChapterOnSite}`);
+        console.log(`[ManhwaChecker-BG] New chapter found for ${item.title}: ${latestChapterOnSite} (you effectively read ${effectiveLastReadChapter})`);
       }
     } else {
-      console.warn(`[ManhwaChecker-BG] Could not determine latest chapter for ${item.title} using selector '${item.siteConfig.latestChapterSelector}' on ${item.url}`);
+      console.warn(`[ManhwaChecker-BG] Could not determine latest chapter for ${item.title} using selector '${item.siteConfig.latestChapterSelector || 'N/A'}' on ${item.url}`);
       errorsEncountered++;
     }
   }
 
-  // Save the list of manhwa (potentially with updated lastReadChapter values if user progress fetching was successful)
+  // Save the list of manhwa (potentially with updated lastReadChapter values if site progress fetching was successful)
   await saveManhwaList(manhwaList); 
 
   let overallStatusMessage = "";
