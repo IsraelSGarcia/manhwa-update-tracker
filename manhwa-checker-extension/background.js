@@ -333,16 +333,19 @@ async function getChapterFromHistory(seriesUrl, seriesTitle) {
     try {
         const urlObj = new URL(seriesUrl);
         const baseDomain = urlObj.hostname;
-        let searchText = seriesUrl; // Default search text
+        
+        // Default to seriesTitle for searchText, as it's generally more effective for finding relevant history items.
+        // Fallback to baseDomain if seriesTitle is unavailable.
+        let searchText = seriesTitle || baseDomain;
 
-        // For Bato.to, the series URL might not be present in chapter history titles/URLs directly,
-        // but the series title likely is. Chapter URLs are often like /chapter/[id].
         if (baseDomain.includes("bato.to")) {
-            // Use a key part of the title if available, otherwise fallback to domain or a more generic part of title.
-            // This is to increase chances of finding history entries like "Series Title - Chapter X"
-            // when chapter URLs are just /chapter/id.
-            searchText = seriesTitle ? seriesTitle.split(' ').slice(0, 3).join(' ') : baseDomain; // Use first 3 words of title or domain
+            // Refine searchText for Bato.to to be more specific (e.g., first few words of the title)
+            searchText = seriesTitle ? seriesTitle.split(' ').slice(0, 3).join(' ') : baseDomain;
             console.log(`[ManhwaChecker-BG] History Check: Using Bato.to specific search text: "${searchText}" for series "${seriesTitle}"`);
+        } else {
+            // For non-Bato.to sites, using the seriesTitle is generally a good approach.
+            // We can add a log to see what searchText is being used for these sites.
+            console.log(`[ManhwaChecker-BG] History Check: Using generic search text: "${searchText}" for series "${seriesTitle}" (URL: ${seriesUrl})`);
         }
 
         const historyItems = await browser.history.search({
@@ -359,12 +362,14 @@ async function getChapterFromHistory(seriesUrl, seriesTitle) {
             const itemTitleLower = seriesTitle.toLowerCase();
             const hItemTitleLower = (hItem.title || '').toLowerCase();
 
-            // If using a broad search text (like for Bato.to using parts of title),
-            // ensure the history item's title genuinely matches the series title we are looking for.
-            // Also, ensure it contains a chapter-like keyword before trying to parse.
-            if (!hItemTitleLower.includes(itemTitleLower.substring(0, Math.min(itemTitleLower.length, 15))) && // Match at least first 15 chars of title
-                !hItemTitleLower.includes(baseDomain.split('.')[0])) { // Or at least the main part of the domain name in title
-                 // console.log(`[ManhwaChecker-BG] History Check: Skipping history item (title mismatch): "${hItem.title}" for series "${seriesTitle}"`);
+            // Refined filter: check if history item title contains a good portion of the series title 
+            // OR the main part of the domain name. This is a secondary check after browser.history.search.
+            const seriesTitleSubstr = itemTitleLower.substring(0, Math.min(itemTitleLower.length, 10));
+            const domainMainPart = baseDomain.split('.')[0].toLowerCase();
+
+            if (!hItemTitleLower.includes(seriesTitleSubstr) && 
+                !hItemTitleLower.includes(domainMainPart)) {
+                 // console.log(`[ManhwaChecker-BG] History Check: Skipping (filter) history item: "${hItem.title}" for series "${seriesTitle}"`);
                 continue;
             }
             
