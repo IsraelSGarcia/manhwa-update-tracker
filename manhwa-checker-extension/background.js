@@ -80,7 +80,7 @@ function getOmegaScansSeriesSlug(url) {
     return null;
 }
 
-// Helper function to parse latest chapter from Omega Scans API
+// Helper function to parse latest chapter from Omega Scans API (LOGGING VERSION)
 async function parseLatestChapterFromOmegaScansAPI(item) {
     const seriesSlug = getOmegaScansSeriesSlug(item.url);
     if (!seriesSlug) {
@@ -100,25 +100,30 @@ async function parseLatestChapterFromOmegaScansAPI(item) {
         return null;
     }
 
-    const chaptersApiUrl = `https://api.omegascans.org/chapter/query?page=1&perPage=1&series_id=${seriesId}`;
+    // Fetch up to 5 latest chapters to check for non-premium ones
+    const chaptersApiUrl = `https://api.omegascans.org/chapter/query?page=1&perPage=5&series_id=${seriesId}`;
     const chaptersResponse = await fetchJson(chaptersApiUrl);
 
-    if (!chaptersResponse) {
+    if (!chaptersResponse || !chaptersResponse.data || !Array.isArray(chaptersResponse.data) || chaptersResponse.data.length === 0) {
         return null;
     }
 
-    if (chaptersResponse.data && Array.isArray(chaptersResponse.data) && chaptersResponse.data.length > 0) {
-        const latestChapterEntry = chaptersResponse.data[0];
-        if (latestChapterEntry && latestChapterEntry.chapter_name && typeof latestChapterEntry.chapter_name === 'string') {
-            const nameMatch = latestChapterEntry.chapter_name.match(/Chapter\s*(\d+(\.\d+)?)/i);
+    // Iterate through fetched chapters to find the latest non-premium one
+    for (const chapterEntry of chaptersResponse.data) {
+        // A chapter is premium if its price is greater than 0.
+        const isPremium = chapterEntry.price !== undefined && chapterEntry.price > 0;
+
+        if (!isPremium && chapterEntry.chapter_name && typeof chapterEntry.chapter_name === 'string') {
+            const nameMatch = chapterEntry.chapter_name.match(/Chapter\s*(\d+(\.\d+)?)/i);
             if (nameMatch && nameMatch[1]) {
                 const numFromName = parseFloat(nameMatch[1]);
                 if (!isNaN(numFromName)) {
-                    return numFromName;
+                    return numFromName; // Return the first non-premium chapter number found
                 }
             }
         }
     }
+    // If all fetched chapters are premium or no valid chapter number found
     return null;
 }
 
