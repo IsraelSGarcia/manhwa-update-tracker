@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>New Chapter Updates</title>
+  <link rel="stylesheet" href="updates.css">
+</head>
+<body>
+  <div class="container">
+    <h1>New Chapter Updates</h1>
+    <div class="actions-bar">
+        <button id="refreshUpdatesButton">Refresh List</button>
+        <button id="clearUpdatesButton" class="danger-button">Clear This Updates List</button>
+        <p id="updatesStatus" style="margin-left: 15px; display: inline;"></p>
+    </div>
+    <div id="updatesListContainer">
+      <!-- Updates will be populated here by updates.js -->
+    </div>
+    <div id="noUpdatesMessage" style="display: none;">
+      <p>No new chapter updates found since the last check, or the list has been cleared.</p>
+      <p>You can run a new check from the extension popup.</p>
+    </div>
+  </div>
+  <script src="updates.js"></script>
+</body>
+</html> 

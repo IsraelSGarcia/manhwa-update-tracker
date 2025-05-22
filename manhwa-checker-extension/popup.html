@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+  <title>Manhwa Checker</title>
+</head>
+<body>
+  <h3>Manhwa Checker</h3>
+  <!-- Original button for checking the manually added list -->
+  <button id="checkManhwaButton">Check Manhwa (from stored list)</button>
+  <div id="status">Loading...</div>
+  <button id="viewNewChaptersButton" style="display:none; margin-top: 8px; background-color: #28a745;">View New Chapters</button>
+
+  <hr style="margin-top: 15px; margin-bottom: 10px;">
+
+  <div id="bookmarkSection" style="display: none;"> <!-- Hidden initially, shown by JS if bookmarks API available -->
+    <h4>Check from Bookmark Folder</h4> <!-- Changed h3 to h4 for better hierarchy -->
+    <div>
+      <label for="bookmarkFolderSelectPopup" style="display: block; margin-bottom: 5px;">Select Folder:</label>
+      <select id="bookmarkFolderSelectPopup" style="width: 95%; margin-bottom: 10px;">
+        <option value="">Loading folders...</option>
+      </select>
+    </div>
+    <button id="checkBookmarkFolderButtonPopup">Check Selected Folder</button>
+    <div id="bookmarkStatusPopup" style="margin-top: 8px; font-size: 0.9em;"></div>
+  </div>
+
+  <div style="margin-top: 15px; text-align: right;">
+      <a href="#" id="openOptionsPage">Options</a>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html> 
