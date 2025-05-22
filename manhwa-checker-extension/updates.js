@@ -7,7 +7,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function loadUpdates() {
         if (!updatesListContainer || !noUpdatesMessage || !updatesStatus) {
-            console.error("[UpdatesPage] Required HTML elements not found.");
+            // Required HTML elements not found.
             return;
         }
 
@@ -16,7 +16,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await browser.storage.local.get('newChapterUpdates');
             const updates = data.newChapterUpdates || [];
 
-            updatesListContainer.innerHTML = ''; // Clear previous content
+            updatesListContainer.innerHTML = ''; 
 
             if (updates.length === 0) {
                 noUpdatesMessage.style.display = 'block';
@@ -39,7 +39,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 updatesStatus.textContent = `${updates.length} series with new chapters.`;
             }
         } catch (e) {
-            console.error("[UpdatesPage] Error loading updates:", e);
             updatesStatus.textContent = 'Error loading updates: ' + e.message;
             noUpdatesMessage.style.display = 'block';
             updatesListContainer.style.display = 'none';
@@ -52,11 +51,9 @@ document.addEventListener('DOMContentLoaded', () => {
             updatesStatus.textContent = 'Clearing updates...';
             try {
                 await browser.storage.local.set({ newChapterUpdates: [] });
-                console.log("[UpdatesPage] Cleared newChapterUpdates from storage.");
                 updatesStatus.textContent = 'Updates list cleared.';
-                loadUpdates(); // Refresh the view
+                loadUpdates(); 
             } catch (e) {
-                console.error("[UpdatesPage] Error clearing updates:", e);
                 updatesStatus.textContent = 'Error clearing updates: ' + e.message;
             }
         }
@@ -69,6 +66,5 @@ document.addEventListener('DOMContentLoaded', () => {
         clearUpdatesButton.addEventListener('click', clearStoredUpdates);
     }
 
-    // Initial load
     loadUpdates();
 }); 

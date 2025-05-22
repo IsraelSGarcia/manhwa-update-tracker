@@ -9,18 +9,10 @@
   <div class="container">
     <h1>Manhwa Checker Options</h1>
 
-    <div class="section">
-      <h2>Tracked Manhwa Series</h2>
-      <div id="manhwaListContainer">
-        <!-- Manhwa list will be populated here by options.js -->
-      </div>
-      <div id="noManhwaMessage" style="display: none;">You are not tracking any manhwa series yet.</div>
-    </div>
-
     <div class="section data-management" style="margin-top: 20px;">
       <h2>Data Management</h2>
       <button type="button" id="exportManhwaListButton">Export Tracked List</button>
-      <label for="importManhwaListFile" class="button-like-label" style="margin-left: 10px; margin-right:10px; display: inline-block; padding: 8px 12px; background-color: #007bff; color: white; border-radius: 4px; cursor: pointer;">
+      <label for="importManhwaListFile" class="button-like-label" style="margin-left: 10px; margin-right:10px; display: inline-block; padding: 8px 12px; background-color: #5cb85c; color: white; border-radius: 4px; cursor: pointer;">
         Import Tracked List (from file)
       </label>
       <input type="file" id="importManhwaListFile" accept=".json" style="display: none;">
@@ -28,16 +20,26 @@
       <button type="button" id="deleteAllManhwaButton" class="danger-button" style="margin-left: 10px;">Delete All Tracked Series</button>
       <div id="dataManagementStatus" style="margin-top: 10px; font-size: 0.9em;"></div>
 
-      <!-- Hidden section for bookmark folder import -->
-      <div id="bookmarkImportSection" style="display:none; margin-top:15px; padding:10px; border:1px solid #ccc;">
+      <!-- Section for bookmark folder import -->
+      <div id="bookmarkImportSection" style="display:none; margin-top:15px; padding:15px; border:1px solid #ccc; border-radius: 4px; background-color: #f9f9f9;">
         <h4>Select Bookmark Folder to Import From:</h4>
-        <select id="bookmarkFolderImportSelect" style="width: 70%; margin-bottom: 10px;">
+        <select id="bookmarkFolderImportSelect" style="width: 100%; margin-bottom: 10px; padding: 8px; border-radius: 3px; border: 1px solid #ccc;">
           <option value="">Loading folders...</option>
         </select>
-        <button type="button" id="executeBookmarkFolderImportButton">Import Selected Folder</button>
-        <button type="button" id="cancelBookmarkFolderImportButton" style="margin-left:5px;">Cancel</button>
-        <div id="bookmarkImportStatus" style="margin-top: 8px; font-size: 0.9em;"></div>
+        <div class="form-actions" style="text-align: left; margin-top: 10px;">
+            <button type="button" id="executeBookmarkFolderImportButton" class="primary-action">Import Selected Folder</button>
+            <button type="button" id="cancelBookmarkFolderImportButton" style="margin-left:5px;">Cancel</button>
+        </div>
+        <div id="bookmarkImportStatus" style="margin-top: 10px; font-size: 0.9em;"></div>
       </div>
+    </div>
+
+    <div class="section">
+      <h2>Tracked Manhwa Series</h2>
+      <div id="manhwaListContainer">
+        <!-- Manhwa list will be populated here by options.js -->
+      </div>
+      <div id="noManhwaMessage" style="display: none;">You are not tracking any manhwa series yet.</div>
     </div>
 
     <hr>

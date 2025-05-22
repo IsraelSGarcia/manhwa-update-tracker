@@ -1,84 +1,134 @@
 body {
-    font-family: sans-serif;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     margin: 0;
-    padding: 15px;
-    background-color: #f4f4f4;
+    padding: 20px;
+    background-color: #f4f7f9;
     color: #333;
-    min-width: 400px; /* Ensure a decent width */
+    font-size: 14px;
 }
 
 .container {
+    max-width: 700px;
+    margin: 0 auto;
     background-color: #fff;
-    padding: 20px;
+    padding: 25px;
     border-radius: 8px;
-    box-shadow: 0 0 10px rgba(0,0,0,0.1);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
 }
 
 h1 {
+    font-size: 24px;
+    color: #2c3e50;
     text-align: center;
-    color: #333;
     margin-top: 0;
-    margin-bottom: 20px;
+    margin-bottom: 15px;
+    border-bottom: 2px solid #3498db;
+    padding-bottom: 10px;
 }
 
-.actions-bar {
+.page-actions {
     margin-bottom: 20px;
-    padding-bottom: 15px;
-    border-bottom: 1px solid #eee;
+    text-align: center;
 }
 
-button {
-    padding: 8px 12px;
-    background-color: #007bff;
-    color: white;
+.page-actions button {
+    padding: 10px 18px;
     border: none;
     border-radius: 4px;
     cursor: pointer;
-    font-size: 0.9em;
+    font-size: 14px;
+    font-weight: 600;
+    transition: background-color 0.3s ease;
+    margin: 0 5px;
 }
 
-button:hover {
-    background-color: #0056b3;
+.page-actions button#refreshUpdatesButton {
+    background-color: #3498db;
+    color: white;
+}
+.page-actions button#refreshUpdatesButton:hover {
+    background-color: #2980b9;
 }
 
-.danger-button {
-    background-color: #dc3545;
+.page-actions button#clearUpdatesButton {
+    background-color: #e74c3c;
+    color: white;
+}
+.page-actions button#clearUpdatesButton:hover {
+    background-color: #c0392b;
 }
 
-.danger-button:hover {
-    background-color: #c82333;
+#updatesStatus {
+    text-align: center;
+    margin-bottom: 20px;
+    padding: 10px;
+    border-radius: 4px;
+    background-color: #e9edf0;
+    font-size: 0.95em;
+    color: #555;
+}
+
+#updatesListContainer {
+    margin-top: 15px;
 }
 
 .update-item {
-    border: 1px solid #ddd;
-    background-color: #f9f9f9;
-    padding: 15px;
-    margin-bottom: 10px;
-    border-radius: 5px;
+    background-color: #ffffff;
+    padding: 15px 20px;
+    border-radius: 6px;
+    margin-bottom: 15px;
+    border: 1px solid #e0e0e0;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.07);
+    transition: box-shadow 0.3s ease;
+}
+
+.update-item:hover {
+    box-shadow: 0 3px 8px rgba(0,0,0,0.1);
 }
 
 .update-item h3 {
     margin-top: 0;
     margin-bottom: 8px;
-    font-size: 1.2em;
+    font-size: 17px;
+}
+
+.update-item h3 a {
+    color: #3498db;
+    text-decoration: none;
+    font-weight: 600;
+}
+
+.update-item h3 a:hover {
+    text-decoration: underline;
+    color: #2980b9;
 }
 
 .update-item p {
-    margin: 5px 0;
+    margin: 6px 0;
     font-size: 0.95em;
+    line-height: 1.6;
+    color: #555;
 }
 
-.update-item a {
-    color: #007bff;
+.update-item p strong {
+    color: #e67e22; /* Orange highlight for chapter numbers */
+    font-weight: 600;
+}
+
+.update-item p a {
+    color: #3498db;
     text-decoration: none;
+    font-weight: 500;
 }
-
-.update-item a:hover {
+.update-item p a:hover {
     text-decoration: underline;
 }
 
-#noUpdatesMessage p {
+#noUpdatesMessage {
+    padding: 15px;
+    background-color: #e9edf0;
+    border-radius: 4px;
     text-align: center;
-    font-style: italic;
-    color: #777;
+    color: #555;
+    font-size: 1.1em;
 } 
