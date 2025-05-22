@@ -83,31 +83,243 @@ async function fetchHtml(url) {
   }
 }
 
-function parseLatestChapterFromSite(htmlContent, item) {
-  if (!htmlContent || !item.siteConfig || !item.siteConfig.latestChapterSelector) {
-    console.warn(`[ManhwaChecker] Missing data for parsing ${item.title}`);
+// Helper function to fetch JSON data
+async function fetchJson(url) {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000); // 15 seconds timeout
+    const response = await fetch(url, { 
+        signal: controller.signal,
+        headers: { 'Accept': 'application/json' } 
+    });
+    clearTimeout(timeoutId);
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status} for ${url}`);
+    }
+    return await response.json();
+  } catch (error) {
+    console.error(`[ManhwaChecker-BG] Error fetching JSON from ${url}:`, error);
     return null;
   }
+}
+
+// Helper function to extract series slug from Omega Scans URL
+function getOmegaScansSeriesSlug(url) {
+    try {
+        const path = new URL(url).pathname;
+        const parts = path.split('/');
+        // Expected URL structure: https://omegascans.org/series/series-slug
+        if (parts.length >= 3 && parts[1] === 'series') {
+            return parts[2];
+        }
+    } catch (e) {
+        console.error(`[ManhwaChecker-BG] Error parsing Omega Scans URL for slug: ${url}`, e);
+    }
+    return null;
+}
+
+// Helper function to parse latest chapter from Omega Scans API
+async function parseLatestChapterFromOmegaScansAPI(item) {
+    const seriesSlug = getOmegaScansSeriesSlug(item.url);
+    if (!seriesSlug) {
+        console.warn(`[ManhwaChecker-BG] Omega Scans: Could not extract series slug from URL: ${item.url}`);
+        return null;
+    }
+
+    // Step 1: Fetch series details to get the series_id
+    const seriesDetailsUrl = `https://api.omegascans.org/series/${seriesSlug}`;
+    console.log(`[ManhwaChecker-BG] Omega Scans: Fetching series details for ${item.title} from: ${seriesDetailsUrl}`);
+    const seriesData = await fetchJson(seriesDetailsUrl);
+
+    if (!seriesData) {
+        console.warn(`[ManhwaChecker-BG] Omega Scans: Failed to fetch series details for slug '${seriesSlug}'.`);
+        return null;
+    }
+
+    // Log the structure of seriesData to help identify the correct path to series_id
+    // Common paths could be seriesData.id, seriesData.data.id, etc.
+    console.log(`[ManhwaChecker-BG] Omega Scans: Received series details for ${item.title}:`, seriesData);
+    
+    const seriesId = seriesData.id; // Assuming the ID is directly at seriesData.id - ADJUST IF LOGS SHOW OTHERWISE
+
+    if (!seriesId) {
+        console.warn(`[ManhwaChecker-BG] Omega Scans: Could not extract series_id from series details for slug '${seriesSlug}'. Received data:`, seriesData);
+        return null;
+    }
+    console.log(`[ManhwaChecker-BG] Omega Scans: Successfully extracted series_id ${seriesId} for ${item.title}`);
+
+    // Step 2: Fetch chapters using the extracted series_id
+    const chaptersApiUrl = `https://api.omegascans.org/chapter/query?page=1&perPage=1&series_id=${seriesId}`;
+    console.log(`[ManhwaChecker-BG] Omega Scans: Fetching chapters for ${item.title} (ID: ${seriesId}) from: ${chaptersApiUrl}`);
+    const chaptersResponse = await fetchJson(chaptersApiUrl);
+
+    if (!chaptersResponse) {
+        console.warn(`[ManhwaChecker-BG] Omega Scans: Failed to fetch chapters for series_id '${seriesId}'.`);
+        return null;
+    }
+
+    // Expecting response: { meta: {...}, data: [ { id: ..., chapter_name: "Chapter X", ... } ] }
+    if (chaptersResponse.data && Array.isArray(chaptersResponse.data) && chaptersResponse.data.length > 0) {
+        const latestChapterEntry = chaptersResponse.data[0];
+        if (latestChapterEntry && latestChapterEntry.chapter_name && typeof latestChapterEntry.chapter_name === 'string') {
+            const nameMatch = latestChapterEntry.chapter_name.match(/Chapter\s*(\d+(\.\d+)?)/i);
+            if (nameMatch && nameMatch[1]) {
+                const numFromName = parseFloat(nameMatch[1]);
+                if (!isNaN(numFromName)) {
+                    console.log(`[ManhwaChecker-BG] Omega Scans: Found chapter ${numFromName} for ${item.title} via API.`);
+                    return numFromName;
+                }
+            }
+        }
+    }
+    console.warn(`[ManhwaChecker-BG] Omega Scans: No chapters found or invalid chapter format for ${item.title} (ID: ${seriesId}). Response:`, chaptersResponse);
+    return null;
+}
+
+async function parseLatestChapterFromSite(htmlContent, item) {
+  // Ensure item and item.siteConfig exist. htmlContent can be null if API is used.
+  if (!item || !item.siteConfig) {
+    console.warn(`[ManhwaChecker-BG] Missing item or siteConfig for parsing.`);
+    return null;
+  }
+  
+  console.log(`[ManhwaChecker-BG] Attempting to parse latest chapter for: ${item.title} from ${item.url}`);
+
+  // Special handling for Omega Scans using their API
+  if (item.url.includes("omegascans.org")) {
+    console.log(`[ManhwaChecker-BG] Omega Scans detected for ${item.title}. Attempting direct API fetch (slug -> series_id -> chapters).`);
+    const apiChapter = await parseLatestChapterFromOmegaScansAPI(item);
+    if (apiChapter !== null) {
+        return apiChapter; // Return immediately if API call is successful
+    }
+    console.warn(`[ManhwaChecker-BG] Omega Scans API (direct method) failed for ${item.title}. No HTML fallback for Omega Scans currently.`);
+    // If the direct API method fails, we are not currently falling back to HTML parsing for Omega Scans
+    // because the __NEXT_DATA__ approach was unreliable and generic parsing was ineffective.
+    return null; 
+  }
+
+  // If not Omega Scans, or if Omega Scans API failed AND htmlContent is available for fallback
+  if (!htmlContent) {
+    console.warn(`[ManhwaChecker-BG] Missing HTML content for parsing ${item.title} (and not a successful Omega Scans API call).`);
+    return null;
+  }
+
+  const { latestChapterSelector } = item.siteConfig;
+  let foundChapter = null;
+
+  // 1. Try CSS Selector First (if provided)
+  if (latestChapterSelector && latestChapterSelector.trim() !== "") {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(htmlContent, "text/html");
+      const chapterElements = doc.querySelectorAll(latestChapterSelector); // Use querySelectorAll to handle multiple matches
+      
+      let highestChapterFromSelector = -1;
+
+      if (chapterElements.length > 0) {
+        chapterElements.forEach(element => {
+            const chapterText = element.textContent.trim();
+            // Regex to find numbers (including decimals like 10.5 or 123)
+            // It will also match parts of version numbers like in "Chapter 1.2.3" -> will find 1.2
+            const match = chapterText.match(/(\d+(\.\d+)?)/);
+            if (match && match[1]) {
+                const num = parseFloat(match[1]);
+                if (num > highestChapterFromSelector) {
+                    highestChapterFromSelector = num;
+                }
+            }
+        });
+
+        if (highestChapterFromSelector !== -1) {
+            foundChapter = highestChapterFromSelector;
+            console.log(`[ManhwaChecker-BG] Found chapter ${foundChapter} for ${item.title} using CSS selector: ${latestChapterSelector}`);
+            return foundChapter;
+        }
+      } else {
+        console.warn(`[ManhwaChecker-BG] CSS selector "${latestChapterSelector}" found no elements for ${item.title} on ${item.url}`);
+      }
+    } catch (e) {
+      console.error(`[ManhwaChecker-BG] Error using CSS selector for ${item.title}:`, e);
+      // Proceed to generic text search if selector fails
+    }
+  }
+
+  // 2. Generic Text Search as Fallback (if no selector or selector failed/found nothing usable)
+  console.log(`[ManhwaChecker-BG] CSS selector for ${item.title} was not provided or failed. Attempting generic text search.`);
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(htmlContent, "text/html");
-    const chapterElement = doc.querySelector(item.siteConfig.latestChapterSelector);
+    
+    // Remove script and style elements to reduce noise
+    doc.querySelectorAll('script, style, noscript, iframe, head').forEach(el => el.remove());
+    
+    const bodyText = doc.body ? doc.body.textContent : htmlContent; // Fallback to full htmlContent if body is weird
 
-    if (chapterElement) {
-      const chapterText = chapterElement.textContent.trim();
-      const match = chapterText.match(/(\d+(\.\d+)?)/);
-      if (match && match[1]) {
-        return parseFloat(match[1]);
+    // Keywords and regex for chapters. 
+    // Includes common terms and looks for numbers (integer or decimal) after them.
+    // \b is for word boundaries to avoid matching things like "anotherchapter".
+    // The regex tries to capture the number (group 1: integer, group 3: optional decimal part)
+    const chapterRegex = new RegExp(
+        '(?:\\b(?:Chapter|Ch\\.|Ch|Episode|Ep\\.|Ep|Capítulo|Capitulo|Cap\\.|Cap|ตอนที่|ตอน)\\s*\\:?\\s*)(\\d+)(?:\\.(\\d+))?',
+        'gi' // global, case-insensitive
+    );
+
+    let potentialChapters = [];
+    let match;
+    while ((match = chapterRegex.exec(bodyText)) !== null) {
+        let chapterNumberString = match[1];
+        if (match[2]) { // If there's a decimal part like in "Chapter 10.5"
+            chapterNumberString += "." + match[2];
+        }
+        const chapterNum = parseFloat(chapterNumberString);
+        if (!isNaN(chapterNum)) {
+            potentialChapters.push(chapterNum);
+        }
+    }
+
+    if (potentialChapters.length === 0) {
+      console.log(`[ManhwaChecker-BG] Generic text search found no chapter numbers for ${item.title}.`);
+      return null;
+    }
+
+    // De-duplicate and sort in descending order
+    const uniqueChapters = [...new Set(potentialChapters)].sort((a, b) => b - a);
+    console.log(`[ManhwaChecker-BG] Unique potential chapters for ${item.title} (generic search):`, uniqueChapters);
+
+    // 3. Heuristic Validation
+    for (const potentialLatest of uniqueChapters) {
+      const N = Math.floor(potentialLatest); // Integer part for checking sequence
+
+      if (N <= 2) { // For very early chapters, assume it's likely correct
+        console.log(`[ManhwaChecker-BG] Generic search: Validated ${potentialLatest} for ${item.title} (early chapter).`);
+        return potentialLatest;
       }
-      console.warn(`[ManhwaChecker] Could not extract chapter number from: "${chapterText}" for ${item.title}`);
+
+      // Check for presence of N-1 or N-2 in the *entire set* of unique chapters found
+      // (not just uniqueChapters array, but any number found by regex before unique filter)
+      const precedingFound = uniqueChapters.some(ch => Math.floor(ch) === N - 1 || Math.floor(ch) === N - 2);
+      
+      if (precedingFound) {
+        console.log(`[ManhwaChecker-BG] Generic search: Validated ${potentialLatest} for ${item.title} (found preceding chapter(s) like ${N-1} or ${N-2}).`);
+        return potentialLatest;
+      }
     }
-     else {
-      console.warn(`[ManhwaChecker] Latest chapter element not found with selector "${item.siteConfig.latestChapterSelector}" for ${item.title} on ${item.url}`);
+
+    console.log(`[ManhwaChecker-BG] Generic search for ${item.title} found chapters, but none passed heuristic validation (e.g., ${uniqueChapters[0]} lacked preceding chapters). Returning highest found as best guess if any.`);
+    // If no chapter passes heuristic, but we did find chapters, return the highest one as a last resort.
+    // This behavior can be debated - maybe return null if heuristic fails?
+    // For now, let's return the highest found if heuristic doesn't strictly validate, but chapters were found.
+    if (uniqueChapters.length > 0) {
+        console.warn(`[ManhwaChecker-BG] Heuristic failed for ${item.title}, but returning highest found: ${uniqueChapters[0]}`);
+        return uniqueChapters[0];
     }
+
   } catch (e) {
-    console.error(`[ManhwaChecker] Error parsing latest chapter from site for ${item.title}:`, e);
+    console.error(`[ManhwaChecker-BG] Error during generic text search for ${item.title}:`, e);
   }
-  return null;
+
+  console.log(`[ManhwaChecker-BG] Could not determine latest chapter for ${item.title} by any method.`);
+  return null; // If neither selector nor generic search yields a result
 }
 
 async function fetchUserLastReadChapterFromSite(item) {
@@ -192,7 +404,7 @@ async function checkAllManhwa() {
       continue;
     }
 
-    const latestChapterOnSite = parseLatestChapterFromSite(htmlContent, item);
+    const latestChapterOnSite = await parseLatestChapterFromSite(htmlContent, item);
 
     if (latestChapterOnSite !== null) {
       console.log(`[ManhwaChecker-BG] Site: ${item.title}, Latest: ${latestChapterOnSite}, You Read: ${item.lastReadChapter}`);
