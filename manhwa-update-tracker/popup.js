@@ -19,60 +19,6 @@ document.addEventListener('DOMContentLoaded', () => {
   let isCurrentlyChecking = false;
   let isPcEnvironment = true; // Assume PC by default, will be updated
 
-  // UI State Management Functions
-  function showInitialState() {
-    // Show main check buttons
-    if (popupCheckSpecificFoldersButton) {
-      popupCheckSpecificFoldersButton.style.display = 'block';
-      popupCheckSpecificFoldersButton.disabled = false;
-    }
-    if (popupCheckAllButton) {
-      popupCheckAllButton.style.display = 'block';
-      popupCheckAllButton.disabled = false;
-    }
-    // Hide folder selection elements
-    if (popupFolderSelectionContainer) {
-      popupFolderSelectionContainer.classList.add('hidden');
-    }
-    if (popupStartFolderCheckButton) {
-      popupStartFolderCheckButton.classList.add('hidden');
-      popupStartFolderCheckButton.disabled = false;
-    }
-    isCurrentlyChecking = false;
-  }
-
-  function showFolderSelectionState() {
-    // Hide main check buttons
-    if (popupCheckSpecificFoldersButton) {
-      popupCheckSpecificFoldersButton.style.display = 'none';
-    }
-    if (popupCheckAllButton) {
-      popupCheckAllButton.style.display = 'none';
-    }
-    // Show folder selection elements
-    if (popupFolderSelectionContainer) {
-      popupFolderSelectionContainer.classList.remove('hidden');
-    }
-    if (popupStartFolderCheckButton) {
-      popupStartFolderCheckButton.classList.remove('hidden');
-      popupStartFolderCheckButton.disabled = false;
-    }
-  }
-
-  function showCheckingState() {
-    // Disable all check buttons
-    if (popupCheckSpecificFoldersButton) {
-      popupCheckSpecificFoldersButton.disabled = true;
-    }
-    if (popupCheckAllButton) {
-      popupCheckAllButton.disabled = true;
-    }
-    if (popupStartFolderCheckButton) {
-      popupStartFolderCheckButton.disabled = true;
-    }
-    isCurrentlyChecking = true;
-  }
-
   // Initial status
   if (statusMessage) statusMessage.textContent = 'Ready. Click button to check.';
 
@@ -276,8 +222,11 @@ document.addEventListener('DOMContentLoaded', () => {
         updatesFound: request.newUpdatesCount
       });
       setPopupMessage(request.status || "Check complete.");
-      // Reset to initial state after check completion
-      showInitialState();
+      // Reset folder selection UI if it was open
+      popupFolderSelectionContainer.classList.add('hidden');
+      popupStartFolderCheckButton.classList.add('hidden');
+      popupCheckSpecificFoldersButton.disabled = false;
+      popupCheckAllButton.disabled = false;
     } else if (request.command === "updateCheckStatus" && request.source === "background"){
       // Potentially update a more generic status indicator if added to popup later
       // For now, the popup focuses on the summary from fullCheckCompleted
@@ -289,7 +238,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (popupCheckAllButton) {
     popupCheckAllButton.addEventListener('click', () => {
       setPopupMessage("Initiating quick check for all manhwa...");
-      showCheckingState(); // Use state management function
+      popupCheckAllButton.disabled = true; // Disable button during check
+      popupCheckSpecificFoldersButton.disabled = true; // Also disable other check button
       browser.runtime.sendMessage({ command: "checkManhwa" }) // No folders = check all
         .then(() => {
           // window.close(); // Don't close the popup page
@@ -298,7 +248,8 @@ document.addEventListener('DOMContentLoaded', () => {
         .catch(err => {
           console.error("Error sending checkManhwa (all) from popup:", err);
           setPopupMessage("Error starting quick check.", true);
-          showInitialState(); // Reset to initial state on error
+          popupCheckAllButton.disabled = false; // Re-enable on error
+          popupCheckSpecificFoldersButton.disabled = false;
         });
     });
   }
@@ -361,7 +312,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (popupCheckSpecificFoldersButton) {
     popupCheckSpecificFoldersButton.addEventListener('click', async () => {
       setPopupMessage("Loading folders...");
-      showCheckingState(); // Temporarily disable buttons while loading
+      popupCheckSpecificFoldersButton.disabled = true;
+      popupCheckAllButton.disabled = true; // Disable other check button too
       try {
         const [foldersResponse, storageData] = await Promise.all([
           browser.runtime.sendMessage({ command: "getBookmarkFolders" }),
@@ -370,12 +322,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const folders = (foldersResponse && foldersResponse.folders) ? foldersResponse.folders : [];
         const lastCheckedFolders = (storageData.lastCheckStats && storageData.lastCheckStats.foldersChecked) ? storageData.lastCheckStats.foldersChecked : [];
         populatePopupFolderSelection(folders, lastCheckedFolders);
-        showFolderSelectionState(); // Move to folder selection state
         setPopupMessage("Select folders and start check.");
       } catch (err) {
         console.error("Error fetching folders for popup:", err);
         setPopupMessage("Error loading folders.", true);
-        showInitialState(); // Reset to initial state on error
+        popupCheckSpecificFoldersButton.disabled = false; // Re-enable
+        popupCheckAllButton.disabled = false;
       }
     });
   }
@@ -391,7 +343,9 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       setPopupMessage("Initiating check for selected folders...");
-      showCheckingState(); // Use state management function
+      popupStartFolderCheckButton.disabled = true; // Disable this button
+      popupCheckSpecificFoldersButton.disabled = true; // Disable the other button too
+      popupCheckAllButton.disabled = true; // And this one
 
       browser.runtime.sendMessage({ command: "checkManhwa", folders: selectedFolders })
         .then(() => { 
@@ -401,23 +355,20 @@ document.addEventListener('DOMContentLoaded', () => {
         .catch(err => {
           console.error("Error sending checkManhwa (specific folders) from popup:", err);
           setPopupMessage("Error starting check.", true);
-          showInitialState(); // Reset to initial state on error
+          // Re-enable buttons on error
+          popupStartFolderCheckButton.disabled = false;
+          popupCheckSpecificFoldersButton.disabled = false;
+          popupCheckAllButton.disabled = false;
         });
     });
   }
 
   function updateButtonStates(isChecking) {
-    // This function can now use the state management functions if needed
-    if (isChecking) {
-      showCheckingState();
-    } else {
-      showInitialState();
-    }
+    // Implement button state updates based on isChecking
   }
 
   // Initial load
   loadLastCheckStats();
-  showInitialState(); // Ensure we start in the correct state
   // checkAndUpdateViewChaptersButtonVisibility(); // Called within loadLastCheckStats
 
 }); 
