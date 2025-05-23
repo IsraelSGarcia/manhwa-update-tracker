@@ -311,7 +311,7 @@
             log("Content script: Could not get tabToParseId from request to request tab closure. This is unexpected if message came from background.js parseChapterInNewTab.");
           }
         }
-      }, 2000); // 2000ms delay, adjust if needed
+      }, 500); // 500ms delay, adjust if needed
       return true; // Keep message channel open for asynchronous response
     }
     return false; 

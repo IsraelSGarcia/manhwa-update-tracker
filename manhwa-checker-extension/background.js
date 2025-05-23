@@ -468,7 +468,9 @@ async function checkAllManhwa() {
           title: item.title,
           url: item.url,
           lastReadChapter: effectiveLastReadChapter, 
-          latestChapterOnSite: latestChapterOnSite
+          latestChapterOnSite: latestChapterOnSite,
+          bookmarkFolderId: item.bookmarkFolderId,
+          bookmarkFolderName: item.bookmarkFolderName
         });
       }
     } else {

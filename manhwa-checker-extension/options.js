@@ -334,6 +334,10 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
 
+        // Get the selected folder name
+        const selectedOption = bookmarkFolderImportSelect.options[bookmarkFolderImportSelect.selectedIndex];
+        const selectedFolderName = selectedOption ? selectedOption.textContent.replace(/^-*\s*/, '') : "Unknown Folder"; // Clean up leading hyphens/spaces
+
         bookmarkImportStatus.textContent = "Importing...";
         try {
             const bookmarkItems = await browser.bookmarks.getChildren(folderId);
@@ -383,7 +387,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             siteConfig: { 
                                 latestChapterSelector: prefilledSelector, 
                                 userProgress: { type: "none" } 
-                            }
+                            },
+                            bookmarkFolderId: folderId,
+                            bookmarkFolderName: selectedFolderName
                         };
                         currentManhwaList.push(newEntry);
                         importedCount++;
