@@ -7,11 +7,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function loadUpdates() {
         if (!updatesListContainer || !noUpdatesMessage || !updatesStatus) {
-            // Required HTML elements not found.
+            console.error('Required HTML elements for updates page not found.');
             return;
         }
 
         updatesStatus.textContent = 'Loading updates...';
+        updatesStatus.className = 'status-message info';
+        updatesStatus.classList.remove('hidden');
+        noUpdatesMessage.classList.add('hidden');
+        updatesListContainer.classList.remove('hidden');
+
         try {
             const data = await browser.storage.local.get('newChapterUpdates');
             const updates = data.newChapterUpdates || [];
@@ -19,12 +24,13 @@ document.addEventListener('DOMContentLoaded', () => {
             updatesListContainer.innerHTML = ''; 
 
             if (updates.length === 0) {
-                noUpdatesMessage.style.display = 'block';
-                updatesListContainer.style.display = 'none';
+                noUpdatesMessage.classList.remove('hidden');
+                updatesListContainer.classList.add('hidden');
                 updatesStatus.textContent = 'No new updates found.';
+                updatesStatus.className = 'status-message info'; // Keep info class
             } else {
-                noUpdatesMessage.style.display = 'none';
-                updatesListContainer.style.display = 'block';
+                noUpdatesMessage.classList.add('hidden');
+                updatesListContainer.classList.remove('hidden');
 
                 // Group updates by bookmarkFolderId
                 const groupedUpdates = updates.reduce((acc, item) => {
@@ -58,11 +64,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     
                     const folderContentDiv = document.createElement('div');
                     folderContentDiv.classList.add('folder-content');
-                    folderContentDiv.style.display = 'none'; // Initially hidden
+                    folderContentDiv.classList.add('hidden'); // Initially hidden using class
 
                     folderToggleButton.addEventListener('click', () => {
-                        const isHidden = folderContentDiv.style.display === 'none';
-                        folderContentDiv.style.display = isHidden ? 'block' : 'none';
+                        const isHidden = folderContentDiv.classList.contains('hidden');
+                        folderContentDiv.classList.toggle('hidden', !isHidden);
                         folderToggleButton.classList.toggle('active', isHidden);
                     });
 
@@ -83,11 +89,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     updatesListContainer.appendChild(folderGroupDiv);
                 }
                 updatesStatus.textContent = `${updates.length} total series with new chapters.`;
+                updatesStatus.className = 'status-message success'; // Success status
+                // Consider hiding status after a delay or if there are items
+                // setTimeout(() => updatesStatus.classList.add('hidden'), 3000); 
             }
         } catch (e) {
             updatesStatus.textContent = 'Error loading updates: ' + e.message;
-            noUpdatesMessage.style.display = 'block';
-            updatesListContainer.style.display = 'none';
+            updatesStatus.className = 'status-message error';
+            noUpdatesMessage.classList.remove('hidden');
+            updatesListContainer.classList.add('hidden');
         }
     }
 
@@ -95,12 +105,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!updatesStatus) return;
         if (confirm("Are you sure you want to clear this list of new chapter updates? This does not change your 'last read' status for these series.")) {
             updatesStatus.textContent = 'Clearing updates...';
+            updatesStatus.className = 'status-message info';
+            updatesStatus.classList.remove('hidden');
             try {
                 await browser.storage.local.set({ newChapterUpdates: [] });
-                updatesStatus.textContent = 'Updates list cleared.';
+                updatesStatus.textContent = 'Updates list cleared successfully.';
+                updatesStatus.className = 'status-message success';
                 loadUpdates(); 
+                // Optionally hide status after a delay
+                setTimeout(() => updatesStatus.classList.add('hidden'), 3000);
             } catch (e) {
                 updatesStatus.textContent = 'Error clearing updates: ' + e.message;
+                updatesStatus.className = 'status-message error';
             }
         }
     }

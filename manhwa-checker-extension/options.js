@@ -48,8 +48,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     if (cancelBookmarkFolderImportButton) {
         cancelBookmarkFolderImportButton.addEventListener('click', () => {
-            if (bookmarkImportSection) bookmarkImportSection.style.display = 'none';
-            if (bookmarkImportStatus) bookmarkImportStatus.textContent = '';
+            if (bookmarkImportSection) bookmarkImportSection.classList.add('hidden');
+            if (bookmarkImportStatus) {
+                bookmarkImportStatus.textContent = '';
+                bookmarkImportStatus.className = 'status-message info hidden';
+            }
         });
     }
 
@@ -60,12 +63,19 @@ document.addEventListener('DOMContentLoaded', () => {
     } else {
         if (importFromBookmarkFolderSetupButton) {
             importFromBookmarkFolderSetupButton.disabled = true;
-            if (dataManagementStatus) dataManagementStatus.textContent = "Bookmark import feature not available in this browser/environment.";
+            if (dataManagementStatus) {
+                 dataManagementStatus.textContent = "Bookmark import feature not available in this browser/environment.";
+                 dataManagementStatus.className = 'status-message warning';
+            }
         }
     }
 
     function toggleUserProgressFields() {
-        localStorageKeyDiv.style.display = userProgressTypeField.value === 'localStorage' ? 'block' : 'none';
+        if (userProgressTypeField.value === 'localStorage') {
+            localStorageKeyDiv.classList.remove('hidden');
+        } else {
+            localStorageKeyDiv.classList.add('hidden');
+        }
     }
 
     async function handleFormSubmit(event) {
@@ -119,10 +129,11 @@ document.addEventListener('DOMContentLoaded', () => {
         manhwaListContainer.innerHTML = '';
 
         if (manhwaList.length === 0) {
-            noManhwaMessage.style.display = 'block';
+            noManhwaMessage.classList.remove('hidden');
+            noManhwaMessage.className = 'status-message info';
             return;
         }
-        noManhwaMessage.style.display = 'none';
+        noManhwaMessage.classList.add('hidden');
 
         manhwaList.forEach(manhwa => {
             const itemDiv = document.createElement('div');
@@ -131,6 +142,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <h3>${manhwa.title}</h3>
                 <p><strong>URL:</strong> <a href="${manhwa.url}" target="_blank">${manhwa.url}</a></p>
                 <p><strong>Last Read Chapter:</strong> ${manhwa.lastReadChapter}</p>
+                <p><strong>Folder:</strong> ${manhwa.bookmarkFolderName || 'N/A'}</p>
                 <p><strong>Chapter Selector:</strong> ${manhwa.siteConfig.latestChapterSelector}</p>
                 ${manhwa.siteConfig.userProgress && manhwa.siteConfig.userProgress.type !== 'none' ? 
                     `<p><strong>Progress Detection:</strong> ${manhwa.siteConfig.userProgress.type}` + 
@@ -138,7 +150,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     : '<p><strong>Progress Detection:</strong> None</p>'}
                 <div class="actions">
                     <button class="edit-btn" data-id="${manhwa.id}">Edit</button>
-                    <button class="delete-btn" data-id="${manhwa.id}">Delete</button>
+                    <button class="delete-btn btn-danger" data-id="${manhwa.id}">Delete</button>
                 </div>
             `;
             manhwaListContainer.appendChild(itemDiv);
@@ -160,7 +172,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (manhwaToEdit) {
             formTitle.textContent = 'Edit Manhwa';
             saveButton.textContent = 'Save Changes';
-            cancelEditButton.style.display = 'inline-block';
+            cancelEditButton.classList.remove('hidden');
 
             manhwaIdField.value = manhwaToEdit.id;
             titleField.value = manhwaToEdit.title;
@@ -191,7 +203,7 @@ document.addEventListener('DOMContentLoaded', () => {
         editingManhwaId = null;
         formTitle.textContent = 'Add New Manhwa';
         saveButton.textContent = 'Add Manhwa';
-        cancelEditButton.style.display = 'none';
+        cancelEditButton.classList.add('hidden');
         manhwaIdField.value = '';
         userProgressTypeField.value = 'none';
         toggleUserProgressFields();
@@ -200,7 +212,10 @@ document.addEventListener('DOMContentLoaded', () => {
     async function handleExportManhwaList() {
         const manhwaList = await getStoredManhwaList();
         if (manhwaList.length === 0) {
-            if (dataManagementStatus) dataManagementStatus.textContent = 'No manhwa data to export.';
+            if (dataManagementStatus) {
+                dataManagementStatus.textContent = 'No manhwa data to export.';
+                dataManagementStatus.className = 'status-message info';
+            }
             return;
         }
         try {
@@ -214,16 +229,25 @@ document.addEventListener('DOMContentLoaded', () => {
             a.click();
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
-            if (dataManagementStatus) dataManagementStatus.textContent = 'Manhwa list exported successfully!';
+            if (dataManagementStatus) {
+                dataManagementStatus.textContent = 'Manhwa list exported successfully!';
+                dataManagementStatus.className = 'status-message success';
+            }
         } catch (error) {
-            if (dataManagementStatus) dataManagementStatus.textContent = 'Error exporting manhwa list: ' + error.message;
+            if (dataManagementStatus) {
+                dataManagementStatus.textContent = 'Error exporting manhwa list: ' + error.message;
+                dataManagementStatus.className = 'status-message error';
+            }
         }
     }
 
     async function handleImportManhwaList(event) {
         const file = event.target.files[0];
         if (!file) {
-            if (dataManagementStatus) dataManagementStatus.textContent = 'No file selected for import.';
+            if (dataManagementStatus) {
+                dataManagementStatus.textContent = 'No file selected for import.';
+                dataManagementStatus.className = 'status-message info';
+            }
             return;
         }
         const reader = new FileReader();
@@ -246,9 +270,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 await browser.storage.local.set({ manhwaList: importedList });
                 loadManhwaList();
-                if (dataManagementStatus) dataManagementStatus.textContent = 'Manhwa list imported successfully!';
+                if (dataManagementStatus) {
+                    dataManagementStatus.textContent = 'Manhwa list imported successfully!';
+                    dataManagementStatus.className = 'status-message success';
+                }
             } catch (error) {
-                if (dataManagementStatus) dataManagementStatus.textContent = 'Error importing manhwa list: ' + error.message;
+                if (dataManagementStatus) {
+                    dataManagementStatus.textContent = 'Error importing manhwa list: ' + error.message;
+                    dataManagementStatus.className = 'status-message error';
+                }
             }
         };
         reader.onerror = () => {
@@ -259,158 +289,135 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function handleDeleteAllManhwa() {
-        if (confirm('Are you sure you want to delete ALL manhwa entries? This action cannot be undone.')) {
+        if (confirm('Are you sure you want to delete ALL tracked manhwa series? This action cannot be undone.')) {
             await browser.storage.local.set({ manhwaList: [] });
             loadManhwaList();
-            if (dataManagementStatus) dataManagementStatus.textContent = 'All manhwa entries deleted.';
+            if (dataManagementStatus) {
+                dataManagementStatus.textContent = 'All manhwa series have been deleted.';
+                dataManagementStatus.className = 'status-message success';
+            }
         }
     }
 
     // --- Bookmark Import Functions ---
     function setupBookmarkFolderImport() {
-        if (!bookmarkImportSection || !importFromBookmarkFolderSetupButton || !bookmarkFolderImportSelect || !executeBookmarkFolderImportButton || !bookmarkImportStatus) return;
-        
-        if (typeof browser === "undefined" || typeof browser.bookmarks === "undefined") {
-            if (dataManagementStatus) dataManagementStatus.textContent = "Bookmarks API is not available on this device/browser.";
-            importFromBookmarkFolderSetupButton.disabled = true;
-            return;
+        if (bookmarkImportSection) {
+            bookmarkImportSection.classList.remove('hidden');
         }
-        
-        importFromBookmarkFolderSetupButton.disabled = false; 
-        bookmarkImportSection.style.display = 'block';
-        bookmarkImportStatus.textContent = "Loading folders...";
-        executeBookmarkFolderImportButton.disabled = true;
-        bookmarkFolderImportSelect.innerHTML = '<option value="">Loading...</option>';
+        if (bookmarkImportStatus) {
+            bookmarkImportStatus.textContent = 'Loading bookmark folders...';
+            bookmarkImportStatus.className = 'status-message info';
+        }
+        if (bookmarkFolderImportSelect) {
+            bookmarkFolderImportSelect.innerHTML = '<option value="">Loading folders...</option>';
+        }
 
-        browser.bookmarks.getTree().then(tree => {
-            bookmarkFolderImportSelect.innerHTML = ''; // Clear
+        browser.bookmarks.getTree().then(bookmarkItems => {
+            if (bookmarkFolderImportSelect) {
+                bookmarkFolderImportSelect.innerHTML = '<option value="">Select a folder</option>';
+            }
+            let folderCount = 0;
             function populate(bookmarkItem, depth) {
                 if (bookmarkItem.type === 'folder') {
-                    if (bookmarkItem.title && 
-                        bookmarkItem.id !== 'root________' &&
-                        bookmarkItem.id !== 'menu________' && 
-                        bookmarkItem.id !== 'toolbar_____' &&
-                        bookmarkItem.id !== 'unfiled_____' &&
-                        bookmarkItem.id !== 'mobile______') {
+                    if (!bookmarkItem.url) {
+                        folderCount++;
                         const option = document.createElement('option');
                         option.value = bookmarkItem.id;
-                        option.textContent = '- '.repeat(depth) + bookmarkItem.title;
-                        bookmarkFolderImportSelect.appendChild(option);
+                        option.textContent = `${'--'.repeat(depth)} ${bookmarkItem.title || 'Unnamed Folder'}`;
+                        if (bookmarkFolderImportSelect) bookmarkFolderImportSelect.appendChild(option);
                     }
-                    if (bookmarkItem.children) {
-                        for (const child of bookmarkItem.children) {
-                            populate(child, depth + 1);
-                        }
+                }
+                if (bookmarkItem.children) {
+                    for (let child of bookmarkItem.children) {
+                        populate(child, depth + 1);
                     }
                 }
             }
-            
-            if (tree[0] && tree[0].children) {
-                 tree[0].children.forEach(childNode => {
-                    populate(childNode, 0);
-                });
+            bookmarkItems.forEach(item => populate(item, 0));
+            if (folderCount === 0 && bookmarkImportStatus) {
+                bookmarkImportStatus.textContent = 'No bookmark folders found.';
+                bookmarkImportStatus.className = 'status-message warning';
+            } else if (bookmarkImportStatus) {
+                bookmarkImportStatus.textContent = 'Select a folder from the list.';
+                 bookmarkImportStatus.className = 'status-message info';
             }
 
-            if (bookmarkFolderImportSelect.options.length === 0) {
-                bookmarkFolderImportSelect.innerHTML = '<option value="">No bookmark folders found</option>';
-                bookmarkImportStatus.textContent = "No usable bookmark folders found.";
-                executeBookmarkFolderImportButton.disabled = true;
-            } else {
-                bookmarkImportStatus.textContent = "Select a folder to import from.";
-                executeBookmarkFolderImportButton.disabled = false;
+        }).catch(error => {
+            console.error('Error loading bookmark folders:', error);
+            if (bookmarkImportStatus) {
+                bookmarkImportStatus.textContent = `Error loading folders: ${error.message}`;
+                bookmarkImportStatus.className = 'status-message error';
             }
-        }).catch(e => {
-            bookmarkImportStatus.textContent = "Error loading folders: " + e.message;
-            bookmarkFolderImportSelect.innerHTML = '<option value="">Error</option>';
-            executeBookmarkFolderImportButton.disabled = true;
         });
     }
 
     async function executeImportFromSelectedBookmarkFolder() {
-        if (!bookmarkFolderImportSelect || !bookmarkImportStatus) return;
         const folderId = bookmarkFolderImportSelect.value;
+        const folderName = bookmarkFolderImportSelect.options[bookmarkFolderImportSelect.selectedIndex]?.text.replace(/^--+\s*/, '') || 'Unknown Folder';
+
         if (!folderId) {
-            bookmarkImportStatus.textContent = "Please select a folder.";
+            if (bookmarkImportStatus) {
+                bookmarkImportStatus.textContent = 'Please select a folder first.';
+                bookmarkImportStatus.className = 'status-message warning';
+            }
             return;
         }
 
-        // Get the selected folder name
-        const selectedOption = bookmarkFolderImportSelect.options[bookmarkFolderImportSelect.selectedIndex];
-        const selectedFolderName = selectedOption ? selectedOption.textContent.replace(/^-*\s*/, '') : "Unknown Folder"; // Clean up leading hyphens/spaces
-
-        bookmarkImportStatus.textContent = "Importing...";
         try {
-            const bookmarkItems = await browser.bookmarks.getChildren(folderId);
-            let currentManhwaList = await getStoredManhwaList();
-            let importedCount = 0;
-            let updatedCount = 0;
-            let newEntries = [];
+            if (bookmarkImportStatus) {
+                bookmarkImportStatus.textContent = 'Importing bookmarks...';
+                bookmarkImportStatus.className = 'status-message info';
+            }
+            const bookmarks = await browser.bookmarks.getChildren(folderId);
+            let currentList = await getStoredManhwaList();
+            let importCount = 0;
+            let skippedCount = 0;
 
-            for (const bookmark of bookmarkItems) {
-                if (bookmark.url) {
-                    const existingEntryIndex = currentManhwaList.findIndex(item => item.url === bookmark.url);
-                    
-                    let prefilledSelector = "";
-                    try {
-                        const bookmarkHostname = new URL(bookmark.url).hostname.toLowerCase();
-                        if (bookmarkHostname.includes("webtoonscan.com") || bookmarkHostname.includes("mangatx.com")) {
-                             prefilledSelector = "li.wp-manga-chapter a";
-                        } else if (bookmarkHostname.includes("asurascans.com") || bookmarkHostname.includes("asuracomics.com")) {
-                            prefilledSelector = ".chbox a, .epcur a"; 
-                        } else if (bookmarkHostname.includes("flamescans.org")) {
-                            prefilledSelector = "ul.chapter-list li a";
-                        } // Removed mangaforfree.com specific prefill for now
-                        // Add more site-specific selectors here if known
-                    } catch (e) {
-                        // Couldn't parse URL or hostname, selector remains empty
+            for (const bookmark of bookmarks) {
+                if (bookmark.url && bookmark.title) {
+                    // Check if URL already exists to avoid duplicates
+                    if (currentList.some(entry => entry.url === bookmark.url)) {
+                        console.log(`Skipping already tracked bookmark: ${bookmark.title} (${bookmark.url})`);
+                        skippedCount++;
+                        continue;
                     }
 
-                    if (existingEntryIndex !== -1) {
-                        // Update existing entry - for now, only title if different, and selector if current one is empty
-                        let changed = false;
-                        if (currentManhwaList[existingEntryIndex].title !== (bookmark.title || new URL(bookmark.url).hostname)) {
-                            currentManhwaList[existingEntryIndex].title = bookmark.title || new URL(bookmark.url).hostname;
-                            changed = true;
-                        }
-                        if (!currentManhwaList[existingEntryIndex].siteConfig.latestChapterSelector && prefilledSelector) {
-                            currentManhwaList[existingEntryIndex].siteConfig.latestChapterSelector = prefilledSelector;
-                            changed = true;
-                        }
-                        if (changed) updatedCount++;
-                    } else {
-                        // Add as new entry
-                        const newEntry = {
-                            id: "bm_" + Date.now().toString() + "_" + Math.random().toString(36).substring(2, 7),
-                            title: bookmark.title || new URL(bookmark.url).hostname,
-                            url: bookmark.url,
-                            lastReadChapter: 0, // Default for new imports
-                            siteConfig: { 
-                                latestChapterSelector: prefilledSelector, 
-                                userProgress: { type: "none" } 
-                            },
-                            bookmarkFolderId: folderId,
-                            bookmarkFolderName: selectedFolderName
-                        };
-                        currentManhwaList.push(newEntry);
-                        importedCount++;
-                    }
+                    const newEntry = {
+                        id: Date.now().toString() + Math.random().toString(36).substring(2,7), // more unique ID
+                        title: bookmark.title,
+                        url: bookmark.url,
+                        lastReadChapter: 0, // Default, user should update
+                        siteConfig: {
+                            latestChapterSelector: 'body', // Placeholder, user MUST update
+                            userProgress: { type: 'none', key: undefined }
+                        },
+                        bookmarkFolderId: folderId,
+                        bookmarkFolderName: folderName
+                    };
+                    currentList.push(newEntry);
+                    importCount++;
                 }
             }
 
-            await browser.storage.local.set({ manhwaList: currentManhwaList });
-            loadManhwaList(); // Refresh the main list display
-            
-            let statusMsg = "Import complete. ";
-            if (importedCount > 0) statusMsg += `Added ${importedCount} new series. `;
-            if (updatedCount > 0) statusMsg += `Updated ${updatedCount} existing series. `;
-            if (importedCount === 0 && updatedCount === 0) statusMsg = "No new series added or existing series updated from this folder.";
-            
-            bookmarkImportStatus.textContent = statusMsg;
-            // Optionally hide section after import
-            // bookmarkImportSection.style.display = 'none'; 
+            await browser.storage.local.set({ manhwaList: currentList });
+            loadManhwaList();
+            if (bookmarkImportStatus) {
+                 let message = `${importCount} bookmark(s) imported successfully from "${folderName}".`;
+                 if (skippedCount > 0) {
+                    message += ` ${skippedCount} bookmark(s) were already tracked and were skipped.`;
+                 }
+                 message += ` Please review imported items to set the correct CSS selectors.`;
+                 bookmarkImportStatus.textContent = message;
+                 bookmarkImportStatus.className = 'status-message success';
+            }
+            if (bookmarkImportSection) bookmarkImportSection.classList.add('hidden');
 
-        } catch (e) {
-            bookmarkImportStatus.textContent = "Error during import: " + e.message;
+        } catch (error) {
+            console.error('Error importing from bookmark folder:', error);
+            if (bookmarkImportStatus) {
+                bookmarkImportStatus.textContent = `Error importing: ${error.message}`;
+                bookmarkImportStatus.className = 'status-message error';
+            }
         }
     }
 }); 
