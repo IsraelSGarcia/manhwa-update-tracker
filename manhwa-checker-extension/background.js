@@ -221,6 +221,77 @@ async function parseLatestChapterFromSite(htmlContent, item) {
   const generalChapterNumberRegex = /(\d+(\.\d+)?)/; // General regex for chapter numbers
   const keywordChapterRegex = /(?:chapter|ch\.?|episode|ep\.?|capitulo|cap\.?|ตอนที่|ตอน)[\s\-\/_]*(\d+(?:\.\d+)?)/i; // More specific
 
+  // BATO.TO / MTO.TO SPECIFIC LOGIC ATTEMPT
+  if (item.url.includes("bato.to/") || item.url.includes("mto.to/")) {
+    console.log(`[DEBUG parseLatestChapterFromSite] Bato.to/mto.to site detected: ${item.url}. Attempting Bato-specific parsing.`);
+    let highestChapterFromBatoPath = -1;
+    let successfulBatoStrategy = "";
+
+    try {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(htmlContent, "text/html");
+
+        // Strategy 1: Links with "/chapter/" in href
+        let strategy1Elements = Array.from(doc.querySelectorAll('a[href*="/chapter/"]'));
+        if (strategy1Elements.length > 0) {
+            console.log(`[DEBUG parseLatestChapterFromSite] Bato Strategy 1 (a[href*="/chapter/"]): Found ${strategy1Elements.length} elements for ${item.url}.`);
+            strategy1Elements.forEach(element => {
+                const textContent = element.textContent.trim();
+                let num = -1;
+                const keywordMatch = textContent.match(keywordChapterRegex);
+                if (keywordMatch && keywordMatch[1]) {
+                    num = parseFloat(keywordMatch[1]);
+                } else {
+                    const generalMatch = textContent.match(generalChapterNumberRegex);
+                    if (generalMatch && generalMatch[1]) {
+                        num = parseFloat(generalMatch[1]);
+                    }
+                }
+                if (!isNaN(num) && num > highestChapterFromBatoPath) {
+                    highestChapterFromBatoPath = num;
+                    successfulBatoStrategy = 'a[href*="/chapter/"] with keyword/general number match';
+                }
+            });
+        } else {
+            console.log(`[DEBUG parseLatestChapterFromSite] Bato Strategy 1 (a[href*="/chapter/"]): No elements found for ${item.url}.`);
+        }
+
+        // Strategy 2: All 'a' tags, but strict keyword match, only if Strategy 1 failed to find a chapter
+        if (highestChapterFromBatoPath === -1) {
+            console.log(`[DEBUG parseLatestChapterFromSite] Bato Strategy 1 failed to find a chapter for ${item.url}. Attempting Bato Strategy 2 (all 'a' tags with strict keyword match).`);
+            let strategy2Elements = Array.from(doc.querySelectorAll('a'));
+            if (strategy2Elements.length > 0) {
+                 console.log(`[DEBUG parseLatestChapterFromSite] Bato Strategy 2 (all 'a' tags): Found ${strategy2Elements.length} elements for ${item.url}.`);
+                strategy2Elements.forEach(element => {
+                    const textContent = element.textContent.trim();
+                    let num = -1;
+                    const keywordMatch = textContent.match(keywordChapterRegex);
+                    if (keywordMatch && keywordMatch[1]) {
+                        num = parseFloat(keywordMatch[1]);
+                    }
+                    // No general number match fallback here for stricter parsing
+                    if (!isNaN(num) && num > highestChapterFromBatoPath) {
+                        highestChapterFromBatoPath = num;
+                        successfulBatoStrategy = 'all "a" tags with strict keyword match';
+                    }
+                });
+            } else {
+                console.log(`[DEBUG parseLatestChapterFromSite] Bato Strategy 2 (all 'a' tags): No 'a' elements found at all for ${item.url}.`);
+            }
+        }
+      
+        if (highestChapterFromBatoPath !== -1) {
+            console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, (Bato.to Specific Path using strategy: "${successfulBatoStrategy}") found: ${highestChapterFromBatoPath}.`);
+            return highestChapterFromBatoPath;
+        } else {
+            console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, (Bato.to Specific Path) both strategies failed. Will proceed to other methods.`);
+        }
+    } catch (e) {
+        console.error(`[DEBUG parseLatestChapterFromSite] For ${item.url}, (Bato.to Specific Path) error: ${e.message}`);
+    }
+    // If Bato-specific path fails to return, it will fall through.
+  }
+
   // Priority path for Madara-like themes (e.g., webtoonscan)
   if (latestChapterSelector && latestChapterSelector.includes('li.wp-manga-chapter a')) {
     try {
