@@ -301,6 +301,15 @@
         } catch (e) {
           log("Content script: Error during parsing or sending response:", e.message, e.stack);
           sendResponse({ chapter: null, error: e.message, source: "content_script_manhwa_parser", url: window.location.href });
+        } finally {
+          // After attempting to send the response (success or error),
+          // request the background script to close this tab.
+          if (request.tabToParseId) {
+            log("Content script: Requesting background to close tabId:", request.tabToParseId, "(after parsing attempt, using tabToParseId from request)");
+            browser.runtime.sendMessage({ command: "closeSelf", tabId: request.tabToParseId });
+          } else {
+            log("Content script: Could not get tabToParseId from request to request tab closure. This is unexpected if message came from background.js parseChapterInNewTab.");
+          }
         }
       }, 2000); // 2000ms delay, adjust if needed
       return true; // Keep message channel open for asynchronous response

@@ -7,8 +7,6 @@ const SITES_REQUIRING_TAB_PARSING = [
   // Add other hostnames here if they also need this method
 ];
 
-const KEEP_DEBUG_TABS_OPEN = true; // Added for debugging
-
 async function getManhwaList() {
   try {
     let data = await browser.storage.local.get("manhwaList");
@@ -146,7 +144,8 @@ async function parseChapterInNewTab(item) {
         console.log(`[DEBUG parseChapterInNewTab] Tab ${tabId} loaded complete for ${item.url}. Sending message to content script.`);
         browser.tabs.sendMessage(tabId, {
           command: "parseManhwaPageInTab",
-          selector: item.siteConfig.latestChapterSelector // Send configured selector
+          selector: item.siteConfig.latestChapterSelector, // Send configured selector
+          tabToParseId: tabId // <<< ADDED THIS LINE
         }).then(response => {
           console.log(`[DEBUG parseChapterInNewTab] Response from content script for ${item.url}:`, response);
           if (browser.runtime.lastError) {
@@ -162,15 +161,13 @@ async function parseChapterInNewTab(item) {
           console.error(`[DEBUG parseChapterInNewTab] Error in sendMessage promise for ${item.url}:`, err.message);
           resolve(null);
         }).finally(() => {
-          browser.tabs.onUpdated.removeListener(onTabUpdatedListener); // Remove listener first
+          browser.tabs.onUpdated.removeListener(onTabUpdatedListener); // Remove listener
+          // Tab closing is now handled by the 'closeSelf' message from content_script,
+          // so no direct tab removal here in the finally block of parseChapterInNewTab.
+          // The tempTabId is still cleared if it was set.
           if (tempTabId) {
-            const shouldCloseTab = !(KEEP_DEBUG_TABS_OPEN || (arguments[0] && arguments[0].chapter === null)); // Check flag or if chapter is null
-            if (shouldCloseTab) {
-              browser.tabs.remove(tempTabId).catch(e => console.warn(`[DEBUG parseChapterInNewTab] Failed to remove tab ${tempTabId}:`, e.message));
-            } else {
-              console.log(`[DEBUG parseChapterInNewTab] Tab ${tempTabId} for ${item.url} is being kept open for debugging.`);
-            }
-            tempTabId = null; // Clear tabId only after decision
+            // console.log(`[DEBUG parseChapterInNewTab] Tab ${tempTabId} processing finished. Closure handled by content_script via closeSelf.`);
+            tempTabId = null;
           }
         });
       }
@@ -186,12 +183,10 @@ async function parseChapterInNewTab(item) {
         if (tempTabId) { // If tab still exists and listener hasn't cleaned up
           console.warn(`[DEBUG parseChapterInNewTab] Timeout waiting for tab or content script for ${item.url}.`);
           browser.tabs.onUpdated.removeListener(onTabUpdatedListener);
-          const shouldCloseTabOnTimeout = !KEEP_DEBUG_TABS_OPEN;
-          if (shouldCloseTabOnTimeout) {
-             browser.tabs.remove(tempTabId).catch(e => console.warn(`[DEBUG parseChapterInNewTab] Failed to remove tab on timeout ${tempTabId}:`, e.message));
-          } else {
-            console.log(`[DEBUG parseChapterInNewTab] Tab ${tempTabId} for ${item.url} is being kept open after timeout for debugging.`);
-          }
+          // No direct tab removal on timeout here either; rely on content script's finally block to send closeSelf
+          // or if it never even loaded/sent a message, the tab might remain (edge case).
+          // For now, let's assume content script will always try to send closeSelf.
+          // console.log(`[DEBUG parseChapterInNewTab] Tab ${tempTabId} for ${item.url} timed out. Closure relies on content_script.`);
           tempTabId = null;
           resolve(null); // Resolve with null on timeout
         }
@@ -514,6 +509,16 @@ async function checkAllManhwa() {
 }
 
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.command === "closeSelf" && request.tabId) {
+    console.log(`[DEBUG background] Received closeSelf command for tabId: ${request.tabId}`);
+    browser.tabs.remove(request.tabId).then(() => {
+      console.log(`[DEBUG background] Tab ${request.tabId} closed successfully.`);
+    }).catch(err => {
+      console.error(`[DEBUG background] Error closing tab ${request.tabId}:`, err.message);
+    });
+    return false; 
+  }
+
   if (request.command === "checkManhwa") {
     checkAllManhwa().then(responseDetails => {
       sendResponse(responseDetails);
@@ -523,5 +528,27 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     });
     return true; 
   }
-  return false;
+
+  // Listener for messages from content scripts or other parts of the extension
+  if (request.command === "closeSelf" && request.tabId) {
+    console.log(`[DEBUG background] Received closeSelf command for tabId: ${request.tabId}`);
+    browser.tabs.remove(request.tabId).then(() => {
+      console.log(`[DEBUG background] Tab ${request.tabId} closed successfully.`);
+    }).catch(err => {
+      console.error(`[DEBUG background] Error closing tab ${request.tabId}:`, err.message);
+    });
+    // No response needed for this command
+    return false; 
+  }
+  
+  // IMPORTANT: If you have other message handlers in your background script,
+  // you might need to merge this logic into your existing onMessage listener
+  // and ensure you return true/false appropriately for asynchronous responses
+  // for THOSE OTHER commands. For 'closeSelf', returning false or nothing is fine.
+
+  // Example: If you had another async command:
+  // if (request.command === "someOtherAsyncCommand") {
+  //   doSomethingAsync().then(sendResponse);
+  //   return true; // Keep channel open
+  // }
 }); 
