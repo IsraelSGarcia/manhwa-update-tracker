@@ -352,10 +352,10 @@ document.addEventListener('DOMContentLoaded', () => {
                         if (bookmarkHostname.includes("webtoonscan.com") || bookmarkHostname.includes("mangatx.com")) {
                              prefilledSelector = "li.wp-manga-chapter a";
                         } else if (bookmarkHostname.includes("asurascans.com") || bookmarkHostname.includes("asuracomics.com")) {
-                            prefilledSelector = ".chbox a, .epcur a"; // Common for Asura sites
+                            prefilledSelector = ".chbox a, .epcur a"; 
                         } else if (bookmarkHostname.includes("flamescans.org")) {
                             prefilledSelector = "ul.chapter-list li a";
-                        }
+                        } // Removed mangaforfree.com specific prefill for now
                         // Add more site-specific selectors here if known
                     } catch (e) {
                         // Couldn't parse URL or hostname, selector remains empty

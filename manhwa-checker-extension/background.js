@@ -1,5 +1,14 @@
 const DEFAULT_MANHWA_LIST = [];
 
+// List of hostnames that should use tab-based parsing
+const SITES_REQUIRING_TAB_PARSING = [
+  "mangaforfree.com",
+  "toonily.me",
+  // Add other hostnames here if they also need this method
+];
+
+const KEEP_DEBUG_TABS_OPEN = true; // Added for debugging
+
 async function getManhwaList() {
   try {
     let data = await browser.storage.local.get("manhwaList");
@@ -127,11 +136,85 @@ async function parseLatestChapterFromOmegaScansAPI(item) {
     return null;
 }
 
+// New function to parse chapter by opening the URL in a new, inactive tab
+async function parseChapterInNewTab(item) {
+  console.log(`[DEBUG parseChapterInNewTab] Called for ${item.url}`);
+  return new Promise(async (resolve, reject) => {
+    let tempTabId = null;
+    const onTabUpdatedListener = (tabId, changeInfo, tab) => {
+      if (tabId === tempTabId && changeInfo.status === 'complete') {
+        console.log(`[DEBUG parseChapterInNewTab] Tab ${tabId} loaded complete for ${item.url}. Sending message to content script.`);
+        browser.tabs.sendMessage(tabId, {
+          command: "parseManhwaPageInTab",
+          selector: item.siteConfig.latestChapterSelector // Send configured selector
+        }).then(response => {
+          console.log(`[DEBUG parseChapterInNewTab] Response from content script for ${item.url}:`, response);
+          if (browser.runtime.lastError) {
+            console.error(`[DEBUG parseChapterInNewTab] Error sending message or receiving response for ${item.url}:`, browser.runtime.lastError.message);
+            resolve(null); // Resolve with null on error
+          } else if (response && response.chapter !== undefined) {
+            resolve(response.chapter);
+          } else {
+            console.warn(`[DEBUG parseChapterInNewTab] Invalid or no response from content script for ${item.url}.`);
+            resolve(null);
+          }
+        }).catch(err => {
+          console.error(`[DEBUG parseChapterInNewTab] Error in sendMessage promise for ${item.url}:`, err.message);
+          resolve(null);
+        }).finally(() => {
+          browser.tabs.onUpdated.removeListener(onTabUpdatedListener); // Remove listener first
+          if (tempTabId) {
+            const shouldCloseTab = !(KEEP_DEBUG_TABS_OPEN || (arguments[0] && arguments[0].chapter === null)); // Check flag or if chapter is null
+            if (shouldCloseTab) {
+              browser.tabs.remove(tempTabId).catch(e => console.warn(`[DEBUG parseChapterInNewTab] Failed to remove tab ${tempTabId}:`, e.message));
+            } else {
+              console.log(`[DEBUG parseChapterInNewTab] Tab ${tempTabId} for ${item.url} is being kept open for debugging.`);
+            }
+            tempTabId = null; // Clear tabId only after decision
+          }
+        });
+      }
+    };
+
+    try {
+      browser.tabs.onUpdated.addListener(onTabUpdatedListener);
+      const createdTab = await browser.tabs.create({ url: item.url, active: false });
+      tempTabId = createdTab.id;
+      console.log(`[DEBUG parseChapterInNewTab] Created inactive tab ${tempTabId} for ${item.url}`);
+      // Add a timeout in case the tab never completes or content script fails to respond
+      setTimeout(() => {
+        if (tempTabId) { // If tab still exists and listener hasn't cleaned up
+          console.warn(`[DEBUG parseChapterInNewTab] Timeout waiting for tab or content script for ${item.url}.`);
+          browser.tabs.onUpdated.removeListener(onTabUpdatedListener);
+          const shouldCloseTabOnTimeout = !KEEP_DEBUG_TABS_OPEN;
+          if (shouldCloseTabOnTimeout) {
+             browser.tabs.remove(tempTabId).catch(e => console.warn(`[DEBUG parseChapterInNewTab] Failed to remove tab on timeout ${tempTabId}:`, e.message));
+          } else {
+            console.log(`[DEBUG parseChapterInNewTab] Tab ${tempTabId} for ${item.url} is being kept open after timeout for debugging.`);
+          }
+          tempTabId = null;
+          resolve(null); // Resolve with null on timeout
+        }
+      }, 30000); // 30 second timeout
+    } catch (error) {
+      console.error(`[DEBUG parseChapterInNewTab] Error creating tab or setting up listener for ${item.url}:`, error.message);
+      if (tempTabId) {
+        browser.tabs.remove(tempTabId).catch(e => console.warn(`[DEBUG parseChapterInNewTab] Failed to remove tab on error ${tempTabId}:`, e.message));
+      }
+      browser.tabs.onUpdated.removeListener(onTabUpdatedListener);
+      resolve(null); // Resolve with null on error
+    }
+  });
+}
+
 async function parseLatestChapterFromSite(htmlContent, item) {
+  console.log(`[DEBUG] parseLatestChapterFromSite CALLED for URL: ${item ? item.url : 'ITEM_UNDEFINED'}, Title: ${item ? item.title : 'ITEM_UNDEFINED'}`);
   if (!item || !item.siteConfig) {
+    console.log("[DEBUG] parseLatestChapterFromSite: Exiting early - item or item.siteConfig is null/undefined.");
     return null;
   }
   
+  // OmegaScans uses its API, so it bypasses the tab parsing logic for now.
   if (item.url.includes("omegascans.org")) {
     const apiChapter = await parseLatestChapterFromOmegaScansAPI(item);
     if (apiChapter !== null) {
@@ -140,12 +223,16 @@ async function parseLatestChapterFromSite(htmlContent, item) {
     return null; 
   }
 
-  if (!htmlContent) {
+  // For sites that need tab-based parsing, htmlContent will be null if called from checkAllManhwa directly
+  // This function will now primarily be the fallback if tab-based parsing isn't used OR if it fails and somehow htmlContent is passed.
+  if (!htmlContent) { 
+    // This condition is less relevant if tab-parsing sites skip calling this with HTML.
+    console.log(`[DEBUG] parseLatestChapterFromSite: htmlContent is null for ${item.url}. This is expected if it's a tab-parse site and called directly by checkAllManhwa initially.`);
     return null;
   }
 
   const { latestChapterSelector } = item.siteConfig;
-  let foundChapter = null;
+  const chapterNumberRegex = /(\d+(\.\d+)?)/; // General regex for chapter numbers
 
   if (latestChapterSelector && latestChapterSelector.trim() !== "") {
     try {
@@ -157,26 +244,38 @@ async function parseLatestChapterFromSite(htmlContent, item) {
 
       if (chapterElements.length > 0) {
         chapterElements.forEach(element => {
-            const chapterText = element.textContent.trim();
-            const match = chapterText.match(/(\d+(\.\d+)?)/);
-            if (match && match[1]) {
-                const num = parseFloat(match[1]);
-                if (num > highestChapterFromSelector) {
-                    highestChapterFromSelector = num;
+            let num = -1;
+            const textContent = element.textContent.trim();
+            const textMatch = textContent.match(chapterNumberRegex);
+            if (textMatch && textMatch[1]) {
+                num = parseFloat(textMatch[1]);
+            }
+
+            if (num === -1 && element.tagName === 'A' && element.hasAttribute('href')) {
+                const hrefContent = element.getAttribute('href');
+                const hrefMatch = hrefContent.match(chapterNumberRegex);
+                if (hrefMatch && hrefMatch[1]) {
+                    num = parseFloat(hrefMatch[1]);
                 }
+            }
+
+            if (num > highestChapterFromSelector) {
+                highestChapterFromSelector = num;
             }
         });
 
         if (highestChapterFromSelector !== -1) {
-            foundChapter = highestChapterFromSelector;
-            return foundChapter;
+            console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, CSS selector found (direct HTML): ${highestChapterFromSelector}`);
+            return highestChapterFromSelector; 
         }
       }
     } catch (e) {
-      // Error with CSS selector
+      console.error(`[DEBUG parseLatestChapterFromSite] For ${item.url}, CSS selector error (direct HTML): ${e.message}`);
     }
   }
 
+  // Generic parsing if selector fails or is not provided
+  console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, falling back to generic parsing (direct HTML).`);
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(htmlContent, "text/html");
@@ -184,15 +283,16 @@ async function parseLatestChapterFromSite(htmlContent, item) {
     doc.querySelectorAll('script, style, noscript, iframe, head').forEach(el => el.remove());
     
     const bodyText = doc.body ? doc.body.textContent : htmlContent; 
+    console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, bodyText for generic search (direct HTML, first 500 chars): ${bodyText.substring(0,500)}`);
 
-    const chapterRegex = new RegExp(
+    const genericChapterRegex = new RegExp(
         '(?:\b(?:Chapter|Ch\.|Ch|Episode|Ep\.|Ep|Capítulo|Capitulo|Cap\.|Cap|ตอนที่|ตอน)\s*\:?\s*)(\d+)(?:\.(\d+))?',
         'gi' 
     );
 
     let potentialChapters = [];
     let match;
-    while ((match = chapterRegex.exec(bodyText)) !== null) {
+    while ((match = genericChapterRegex.exec(bodyText)) !== null) {
         let chapterNumberString = match[1];
         if (match[2]) { 
             chapterNumberString += "." + match[2];
@@ -202,33 +302,39 @@ async function parseLatestChapterFromSite(htmlContent, item) {
             potentialChapters.push(chapterNum);
         }
     }
+    console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, potential chapters from generic regex (direct HTML): ${JSON.stringify(potentialChapters)}`);
 
     if (potentialChapters.length === 0) {
+      console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, no potential chapters found by generic regex (direct HTML).`);
       return null;
     }
 
     const uniqueChapters = [...new Set(potentialChapters)].sort((a, b) => b - a);
+    console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, unique sorted chapters (direct HTML): ${JSON.stringify(uniqueChapters)}`);
 
     for (const potentialLatest of uniqueChapters) {
       const N = Math.floor(potentialLatest); 
 
       if (N <= 2) { 
+        console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, returning early for N <= 2 (direct HTML): ${potentialLatest}`);
         return potentialLatest;
       }
 
       const precedingFound = uniqueChapters.some(ch => Math.floor(ch) === N - 1 || Math.floor(ch) === N - 2);
       
       if (precedingFound) {
+        console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, heuristic pass for ${potentialLatest} (direct HTML)`);
         return potentialLatest;
       }
     }
 
     if (uniqueChapters.length > 0) {
+        console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, returning largest unique chapter (heuristic failed, direct HTML): ${uniqueChapters[0]}`);
         return uniqueChapters[0];
     }
 
   } catch (e) {
-    // Error during generic search
+    console.error(`[DEBUG parseLatestChapterFromSite] For ${item.url}, generic parsing error (direct HTML): ${e.message}`);
   }
 
   return null; 
@@ -319,32 +425,55 @@ async function checkAllManhwa() {
   try {
     await browser.storage.local.set({ newChapterUpdates: [] });
   } catch (e) {
-    // Error clearing updates
+    console.error("[DEBUG checkAllManhwa] Error clearing newChapterUpdates:", e.message);
   }
 
   for (let i = 0; i < manhwaList.length; i++) {
     const item = manhwaList[i];
+    console.log(`[DEBUG checkAllManhwa] Processing item: ${item.title} (${item.url})`);
+    let latestChapterOnSite = null;
 
     try {
         const chapterFromHistory = await getChapterFromHistory(item.url, item.title);
         if (chapterFromHistory !== null && chapterFromHistory > item.lastReadChapter) {
             manhwaList[i].lastReadChapter = chapterFromHistory; 
-        } else if (chapterFromHistory !== null) {
-            // History not newer
         }
     } catch (e) {
-        // Error checking history
+        console.error(`[DEBUG checkAllManhwa] Error checking history for ${item.title}:`, e.message);
     }
     
     let effectiveLastReadChapter = manhwaList[i].lastReadChapter; 
-
-    const htmlContent = await fetchHtml(item.url);
-    if (!htmlContent) {
-      errorsEncountered++;
-      continue;
+    let siteHostname = "";
+    try {
+        siteHostname = new URL(item.url).hostname;
+    } catch (e) {
+        console.error(`[DEBUG checkAllManhwa] Invalid URL for ${item.title}: ${item.url}`);
+        errorsEncountered++;
+        continue;
     }
 
-    const latestChapterOnSite = await parseLatestChapterFromSite(htmlContent, item);
+    if (SITES_REQUIRING_TAB_PARSING.some(host => siteHostname.includes(host))) {
+        console.log(`[DEBUG checkAllManhwa] Using TAB PARSING for ${item.title}`);
+        try {
+            latestChapterOnSite = await parseChapterInNewTab(item);
+            console.log(`[DEBUG checkAllManhwa] Tab parsing for ${item.title} resulted in: ${latestChapterOnSite}`);
+        } catch (e) {
+            console.error(`[DEBUG checkAllManhwa] Error during tab parsing for ${item.title}: ${e.message}`);
+            errorsEncountered++;
+        }
+    } else if (item.url.includes("omegascans.org")) {
+        console.log(`[DEBUG checkAllManhwa] Using OMEGASCANS API for ${item.title}`);
+        latestChapterOnSite = await parseLatestChapterFromOmegaScansAPI(item);
+    } else {
+        console.log(`[DEBUG checkAllManhwa] Using direct HTML FETCH for ${item.title}`);
+        const htmlContent = await fetchHtml(item.url);
+        console.log(`[DEBUG checkAllManhwa] For ${item.title}, fetchHtml returned: ${htmlContent ? 'HTML_CONTENT_RECEIVED' : 'NULL'}`);
+        if (!htmlContent) {
+            errorsEncountered++;
+            continue; 
+        }
+        latestChapterOnSite = await parseLatestChapterFromSite(htmlContent, item);
+    }
 
     if (latestChapterOnSite !== null) {
       if (latestChapterOnSite > effectiveLastReadChapter) {
@@ -358,7 +487,9 @@ async function checkAllManhwa() {
         });
       }
     } else {
-      errorsEncountered++;
+      console.warn(`[DEBUG checkAllManhwa] No latest chapter found on site for ${item.title}`);
+      // Not necessarily an error if parsing just couldn't find it, but good to note.
+      // errorsEncountered++; // Decide if this should be an error
     }
   }
 
@@ -387,9 +518,10 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     checkAllManhwa().then(responseDetails => {
       sendResponse(responseDetails);
     }).catch(error => {
+      console.error("[DEBUG checkAllManhwa] Uncaught error in checkManhwa chain:", error.message, error.stack);
       sendResponse({ status: "Error: " + error.message, error: true, updates: 0 });
     });
     return true; 
   }
-  // Removed "checkBookmarkFolder" command handler and "importBookmarkFolder" command handler
+  return false;
 }); 
