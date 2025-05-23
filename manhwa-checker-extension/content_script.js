@@ -90,25 +90,70 @@
     }
     log("[runCoreHeuristic] Pragmatic list for heuristic:", JSON.stringify(pragmaticList));
     
+    let candidatesN1AndN2 = [];
+    let candidatesN1 = [];
+
+    // Iterate through the pragmatic list to find candidates
+    // The list is sorted descending, so we are checking from largest numbers downwards.
     for (const potentialLatest of pragmaticList) {
-      const N = Math.floor(potentialLatest); 
-      // For very low chapter numbers, trust the highest found if it's an integer or .5 (e.g. ch 1, 1.5, 2)
-      if (N <= 2 && (potentialLatest === N || potentialLatest === N + 0.5)) { 
-        log("[runCoreHeuristic] Heuristic: Returning early for N <= 2:", potentialLatest);
-        return potentialLatest;
-      }
-      // Check if N-1 or N-2 are also present in the pragmatic list
-      const precedingFound = pragmaticList.some(ch => {
-        const chFloor = Math.floor(ch);
-        return chFloor === N - 1 || chFloor === N - 2;
-      });
-      if (precedingFound) {
-        log("[runCoreHeuristic] Heuristic: Pass for", potentialLatest);
-        return potentialLatest;
-      }
+        // Check for N-1 and N-2 (strongest evidence for a sequence)
+        // Ensure we are comparing floor values for robustness with .5 chapters
+        const prev1 = Math.floor(potentialLatest) - 1;
+        const prev2 = Math.floor(potentialLatest) - 2;
+
+        const hasN1 = pragmaticList.some(n => Math.floor(n) === prev1);
+        const hasN2 = pragmaticList.some(n => Math.floor(n) === prev2);
+
+        if (hasN1 && hasN2) {
+            log(`[runCoreHeuristic] Candidate (N-1 & N-2 found): ${potentialLatest}`);
+            candidatesN1AndN2.push(potentialLatest);
+        }
+        // Check for N-1 (weaker evidence, but still useful)
+        if (hasN1) {
+            log(`[runCoreHeuristic] Candidate (N-1 found): ${potentialLatest}`);
+            candidatesN1.push(potentialLatest);
+        }
     }
-    log("[runCoreHeuristic] No N-1/N-2 sequence found.");
-    return null; // No conclusive N-1/N-2 sequence found
+
+    log(`[runCoreHeuristic] After population loop. candidatesN1AndN2 length: ${candidatesN1AndN2.length}, content: ${JSON.stringify(candidatesN1AndN2)}`);
+    log(`[runCoreHeuristic] After population loop. candidatesN1 length: ${candidatesN1.length}, content: ${JSON.stringify(candidatesN1)}`);
+
+    // Prioritize N-1 & N-2 candidates
+    if (candidatesN1AndN2.length > 0) {
+        const maxCandidate = Math.max(...candidatesN1AndN2);
+        log(`[runCoreHeuristic] Condition 'candidatesN1AndN2.length > 0' is TRUE. Returning Max of N-1 & N-2 candidates: ${maxCandidate}`);
+        return maxCandidate;
+    }
+    log(`[runCoreHeuristic] Condition 'candidatesN1AndN2.length > 0' is FALSE.`);
+    
+    // Then N-1 candidates
+    if (candidatesN1.length > 0) {
+        const maxCandidate = Math.max(...candidatesN1);
+        log(`[runCoreHeuristic] Condition 'candidatesN1.length > 0' is TRUE. Returning Max of N-1 candidates: ${maxCandidate}`);
+        return maxCandidate;
+    }
+    log(`[runCoreHeuristic] Condition 'candidatesN1.length > 0' is FALSE.`);
+
+    // If the list contains only 1 or 2 (or both), and no other sequence was found, assume it's a new manhwa.
+    const pragmaticLength = pragmaticList.length; // Renamed for clarity in log
+    const onlySmallChaps = pragmaticList.every(ch => ch === 1 || ch === 2);
+    log(`[runCoreHeuristic] For N<=2 check: pragmaticList.length (pragmaticLength) is ${pragmaticLength}, onlySmallChapters (onlySmallChaps) is ${onlySmallChaps}.`);
+    log(`[runCoreHeuristic] For N<=2 check: Condition is (pragmaticLength > 0 && pragmaticLength <= 2 && onlySmallChaps)`);
+    
+    if (pragmaticLength > 0 && pragmaticLength <= 2 && onlySmallChaps) {
+        const latestSmallChapter = Math.max(...pragmaticList); 
+        log(`[runCoreHeuristic] Heuristic: Returning early for N <= 2: ${latestSmallChapter}`);
+        return latestSmallChapter;
+    }
+    log(`[runCoreHeuristic] N<=2 check did not pass or was not applicable.`);
+    
+    // Fallback: return the largest number found if no other heuristic applies
+    if (pragmaticLength > 0) {
+        const fallbackMax = Math.max(...pragmaticList);
+        log(`[runCoreHeuristic] Heuristic: Fallback, returning max from pragmatic list (length ${pragmaticLength}): ${fallbackMax}`);
+        return fallbackMax;
+    }
+    return null;
   }
 
   function applyHeuristic(potentialChapterObjects) {
