@@ -1,36 +1,39 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <meta charset="utf-8">
-  <title>Manhwa Check Results</title>
-  <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="updates.css">
+    <meta charset="utf-8">
+    <title>Manhwa Updates</title>
+    <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="container">
-    <div class="page-header">
-      <h1>Manhwa Check Results</h1>
-      <div class="actions">
-        <button id="refreshChecksButton">Refresh Status</button>
-      </div>
-    </div>
-    <div id="overallCheckStatus" class="status-message info" style="text-align: center; margin-bottom: 1rem;">Loading status...</div>
+    <div class="container">
+        <h1>Manhwa Check Status & Updates</h1>
 
-    <h2>New Chapters</h2>
-    <div id="newChaptersContainer" class="results-container">
-      <!-- New chapters will be populated here -->
+        <div class="status-section">
+            <h2>Overall Status</h2>
+            <p><strong>Status:</strong> <span id="overallCheckStatus">Loading...</span></p>
+            <p><strong>Last Checked At:</strong> <span id="lastCheckedAt">N/A</span></p>
+            <p><strong>Last Check Duration:</strong> <span id="lastCheckDuration">N/A</span></p>
+            <p><strong>Updates Found:</strong> <span id="updatesFoundCount">N/A</span></p>
+        </div>
+
+        <hr>
+
+        <div class="results-section">
+            <h2>Check Results</h2>
+            
+            <h3>New Chapters</h3>
+            <div id="newChaptersContainer">
+                <p>Loading results or run a check via the extension popup...</p>
+            </div>
+            
+            <h3>No New Chapters</h3>
+            <div id="noNewChaptersContainer">
+                <!-- Results will appear here -->
+            </div>
+        </div>
     </div>
 
-    <h2>No New Chapters</h2>
-    <div id="noNewChaptersContainer" class="results-container">
-      <!-- Manhwa with no new chapters will be populated here -->
-    </div>
-
-    <div id="noManhwaTrackedMessage" class="status-message info hidden" style="text-align: center;">
-      <p>No manhwa series are currently being tracked. Add some via the extension options.</p>
-    </div>
-
-  </div>
-  <script src="updates.js"></script>
+    <script src="updates.js"></script>
 </body>
 </html> 

@@ -2,137 +2,120 @@ document.addEventListener('DOMContentLoaded', () => {
     const newChaptersContainer = document.getElementById('newChaptersContainer');
     const noNewChaptersContainer = document.getElementById('noNewChaptersContainer');
     const overallCheckStatusDiv = document.getElementById('overallCheckStatus');
-    const noManhwaTrackedMessageDiv = document.getElementById('noManhwaTrackedMessage');
-    const refreshButton = document.getElementById('refreshChecksButton');
+    const lastCheckedAtDiv = document.getElementById('lastCheckedAt');
+    const lastCheckDurationDiv = document.getElementById('lastCheckDuration');
+    const updatesFoundCountDiv = document.getElementById('updatesFoundCount');
 
-    function createManhwaListHtml(manhwaItems) {
-        if (!manhwaItems || manhwaItems.length === 0) {
-            return '<p>None in this category.</p>';
-        }
-        let html = '<ul>';
-        manhwaItems.forEach(item => {
-            html += `<li>`;
-            html += `<a href=\"${item.url}\" target=\"_blank\">${item.title}</a>`;
-            if (item.latestChapterOnSite !== null) {
-                html += ` - Chapter: ${item.latestChapterOnSite}`;
-            }
-            html += ` (Last Read: ${item.lastReadChapter || 'N/A'})`;
-            html += `</li>`;
-        });
-        html += '</ul>';
-        return html;
+    // Function to create HTML for a single manhwa item
+    function createManhwaItemHtml(manhwa) {
+        const latestChapterDisplay = manhwa.latestChapterOnSite !== null && manhwa.latestChapterOnSite !== undefined 
+            ? manhwa.latestChapterOnSite 
+            : 'N/A';
+        return `
+            <li>
+                <a href="${manhwa.url}" target="_blank">${manhwa.title}</a><br>
+                <small>Latest on site: ${latestChapterDisplay} | Last read: ${manhwa.lastReadChapter || 0}</small>
+            </li>
+        `;
     }
 
-    function renderGroupedResults(groupedData) {
-        newChaptersContainer.innerHTML = ''; // Clear previous results
-        noNewChaptersContainer.innerHTML = ''; // Clear previous results
+    // Function to create HTML for a folder group
+    function createFolderGroupHtml(folderName, manhwaList, folderIdBase) {
+        if (!manhwaList || manhwaList.length === 0) {
+            return ''; // No items in this folder
+        }
+        const safeFolderName = String(folderName).replace(/[^a-zA-Z0-9-_]/g, '_');
+        const detailsId = `${folderIdBase}_${safeFolderName}`;
 
-        if (!groupedData || (!groupedData.newChaptersByFolder && !groupedData.noNewChaptersByFolder)) {
-            newChaptersContainer.innerHTML = '<p>No check results available. Run a check from the extension popup.</p>';
+        const itemsHtml = manhwaList.map(createManhwaItemHtml).join('');
+        return `
+            <details id="${detailsId}" open>
+                <summary>${folderName === '_NoFolder_' ? 'Uncategorized' : folderName}</summary>
+                <ul>${itemsHtml}</ul>
+            </details>
+        `;
+    }
+    
+    function displayGroupedResults(groupedData) {
+        if (!newChaptersContainer || !noNewChaptersContainer) {
+            console.error("Required containers not found in updates.html");
             return;
         }
+        newChaptersContainer.innerHTML = ''; 
+        noNewChaptersContainer.innerHTML = ''; 
 
-        let hasAnyNewChapters = false;
-        if (groupedData.newChaptersByFolder && Object.keys(groupedData.newChaptersByFolder).length > 0) {
-            for (const folderName in groupedData.newChaptersByFolder) {
-                const items = groupedData.newChaptersByFolder[folderName];
-                if (items && items.length > 0) {
-                    hasAnyNewChapters = true;
-                    const folderDiv = document.createElement('div');
-                    folderDiv.className = 'folder-group';
-                    const title = folderName === '_NoFolder_' ? 'Uncategorized' : folderName;
-                    folderDiv.innerHTML = `<h3>${title}</h3>` + createManhwaListHtml(items);
-                    newChaptersContainer.appendChild(folderDiv);
-                }
-            }
-        }
-        if (!hasAnyNewChapters) {
-            newChaptersContainer.innerHTML = '<p>No new chapters found in the last check.</p>';
-        }
-
-        let hasAnyNonNew = false;
-        if (groupedData.noNewChaptersByFolder && Object.keys(groupedData.noNewChaptersByFolder).length > 0) {
-            for (const folderName in groupedData.noNewChaptersByFolder) {
-                const items = groupedData.noNewChaptersByFolder[folderName];
-                if (items && items.length > 0) {
-                    hasAnyNonNew = true;
-                    const folderDiv = document.createElement('div');
-                    folderDiv.className = 'folder-group';
-                    const title = folderName === '_NoFolder_' ? 'Uncategorized' : folderName;
-                    folderDiv.innerHTML = `<h3>${title}</h3>` + createManhwaListHtml(items);
-                    noNewChaptersContainer.appendChild(folderDiv);
-                }
-            }
-        }
-        if (!hasAnyNonNew && !hasAnyNewChapters) { // If no new and no non-new, implies nothing tracked or error
-            // This case is handled by the overall status or noManhwaTrackedMessageDiv later
-        } else if (!hasAnyNonNew) {
-             noNewChaptersContainer.innerHTML = '<p>All tracked manhwa have new chapters or no data.</p>';
-        }
-    }
-
-    async function loadAndUpdateDisplay() {
-        try {
-            const data = await browser.storage.local.get(['groupedCheckResults', 'lastCheckStats', 'manhwaList']);
-            const manhwaList = data.manhwaList || [];
-
-            if (manhwaList.length === 0) {
-                noManhwaTrackedMessageDiv.classList.remove('hidden');
-                overallCheckStatusDiv.textContent = 'No manhwa are being tracked.';
-                newChaptersContainer.innerHTML = '';
-                noNewChaptersContainer.innerHTML = '';
-                return;
-            } else {
-                noManhwaTrackedMessageDiv.classList.add('hidden');
-            }
-
-            if (data.lastCheckStats) {
-                const { checkedAt, status, duration, updatesFound } = data.lastCheckStats;
-                overallCheckStatusDiv.textContent = `Last check: ${new Date(checkedAt).toLocaleString()} - ${status} (${duration.toFixed(2)}s, ${updatesFound} new).`;
-            } else {
-                overallCheckStatusDiv.textContent = 'No check has been performed yet. Please run a check from the extension popup.';
-            }
-
-            if (data.groupedCheckResults) {
-                renderGroupedResults(data.groupedCheckResults);
-            } else {
-                newChaptersContainer.innerHTML = '<p>No grouped results found. Run a check to populate this page.</p>';
-                noNewChaptersContainer.innerHTML = '';
-            }
-        } catch (error) {
-            console.error('Error loading data for updates page:', error);
-            overallCheckStatusDiv.textContent = 'Error loading check status.';
-            newChaptersContainer.innerHTML = '<p>Could not load results.</p>';
-        }
-    }
-
-    // Listen for messages from the background script (e.g., when a check completes)
-    browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
-        if (request.command === 'fullCheckCompleted') {
-            console.log('Received fullCheckCompleted message in updates.js:', request);
-            // Update the display with the new data from the message
-            if (request.status && request.duration !== undefined && request.newUpdatesCount !== undefined) {
-                 overallCheckStatusDiv.textContent = `Last check: ${new Date().toLocaleString()} - ${request.status} (${request.duration.toFixed(2)}s, ${request.newUpdatesCount} new).`;
-            }
-            if (request.groupedResults) {
-                renderGroupedResults(request.groupedResults);
-            }
-            // Also, good idea to refresh the manhwaList count in case it changed
-            browser.storage.local.get('manhwaList').then(data => {
-                const manhwaList = data.manhwaList || [];
-                if (manhwaList.length === 0) {
-                    noManhwaTrackedMessageDiv.classList.remove('hidden');
-                } else {
-                    noManhwaTrackedMessageDiv.classList.add('hidden');
+        let hasNewChapters = false;
+        if (groupedData && groupedData.newChaptersByFolder) {
+            const sortedNewFolders = Object.keys(groupedData.newChaptersByFolder).sort();
+            sortedNewFolders.forEach(folderName => {
+                const folderHtml = createFolderGroupHtml(folderName, groupedData.newChaptersByFolder[folderName], 'new');
+                if (folderHtml) {
+                    newChaptersContainer.innerHTML += folderHtml;
+                    hasNewChapters = true;
                 }
             });
         }
-    });
+        if (!hasNewChapters) {
+            newChaptersContainer.innerHTML = '<p>No manhwa with new chapters found in the last check.</p>';
+        }
 
-    if (refreshButton) {
-        refreshButton.addEventListener('click', loadAndUpdateDisplay);
+        let hasNoNewChapters = false;
+        if (groupedData && groupedData.noNewChaptersByFolder) {
+            const sortedNoNewFolders = Object.keys(groupedData.noNewChaptersByFolder).sort();
+            sortedNoNewFolders.forEach(folderName => {
+                const folderHtml = createFolderGroupHtml(folderName, groupedData.noNewChaptersByFolder[folderName], 'none');
+                if (folderHtml) {
+                    noNewChaptersContainer.innerHTML += folderHtml;
+                    hasNoNewChapters = true;
+                }
+            });
+        }
+        if (!hasNoNewChapters) {
+            noNewChaptersContainer.innerHTML = '<p>No manhwa without new chapters found in the last check, or all had updates.</p>'; 
+        }
     }
 
-    // Initial load
-    loadAndUpdateDisplay();
+    function updateOverallStatus(stats) {
+        if (!stats) return;
+        if (overallCheckStatusDiv) overallCheckStatusDiv.textContent = stats.status || "Status not available.";
+        if (lastCheckedAtDiv) lastCheckedAtDiv.textContent = stats.checkedAt ? new Date(stats.checkedAt).toLocaleString() : "N/A";
+        if (lastCheckDurationDiv) lastCheckDurationDiv.textContent = stats.duration ? `${stats.duration.toFixed(2)} seconds` : "N/A";
+        if (updatesFoundCountDiv) updatesFoundCountDiv.textContent = stats.updatesFound !== undefined ? stats.updatesFound : "N/A";
+    }
+
+    browser.storage.local.get(['groupedCheckResults', 'lastCheckStats']).then(data => {
+        if (data.groupedCheckResults) {
+            displayGroupedResults(data.groupedCheckResults);
+        }
+        if (data.lastCheckStats) {
+            updateOverallStatus(data.lastCheckStats);
+        } else {
+             newChaptersContainer.innerHTML = '<p>No check results available yet. Run a check via the extension popup.</p>';
+             noNewChaptersContainer.innerHTML = ''; // Clear this too if no stats
+        }
+    }).catch(error => {
+        console.error("Error loading data from storage:", error);
+        if (overallCheckStatusDiv) overallCheckStatusDiv.textContent = "Error loading results.";
+        newChaptersContainer.innerHTML = '<p>Error loading results.</p>';
+        noNewChaptersContainer.innerHTML = '';
+    });
+
+    browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
+        if (request.command === "fullCheckCompleted" && request.source === "background") {
+            if (request.groupedResults) {
+                displayGroupedResults(request.groupedResults);
+            }
+            updateOverallStatus({
+                status: request.status,
+                checkedAt: request.checkedAt || new Date().toISOString(), 
+                duration: request.duration,
+                updatesFound: request.newUpdatesCount
+            });
+
+        } else if (request.command === "updateCheckStatus" && request.source === "background") {
+            if (overallCheckStatusDiv) {
+                overallCheckStatusDiv.textContent = request.status;
+            }
+        }
+    });
 }); 

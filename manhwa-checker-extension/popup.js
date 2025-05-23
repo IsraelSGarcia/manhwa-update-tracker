@@ -4,6 +4,15 @@ document.addEventListener('DOMContentLoaded', () => {
   const openOptionsPageLink = document.getElementById('openOptionsPage');
   const viewNewChaptersButton = document.getElementById('viewNewChaptersButton'); // New button
   const lastCheckInfo = document.getElementById('lastCheckInfo'); // New element for duration
+  const popupLastCheckedSpan = document.getElementById('popupLastChecked');
+  const popupNewChaptersSpan = document.getElementById('popupNewChapters');
+  const popupCurrentStatusP = document.getElementById('popupCurrentStatus');
+  const popupCheckSpecificFoldersButton = document.getElementById('popupCheckSpecificFoldersButton');
+  const popupFolderSelectionContainer = document.getElementById('popupFolderSelectionContainer');
+  const popupStartFolderCheckButton = document.getElementById('popupStartFolderCheckButton');
+  const popupCheckAllButton = document.getElementById('popupCheckAllButton');
+  const openUpdatesPageButton = document.getElementById('openUpdatesPageButton');
+  const openOptionsButton = document.getElementById('openOptionsButton');
 
   // Removed bookmark-related element retrievals
 
@@ -137,6 +146,162 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     // return true; // If you need to send an async response from here (not currently needed)
   });
+
+  // Function to update popup status display
+  function updatePopupStatus(stats) {
+    if (!stats) {
+      if (popupLastCheckedSpan) popupLastCheckedSpan.textContent = 'N/A';
+      if (popupNewChaptersSpan) popupNewChaptersSpan.textContent = 'N/A';
+      return;
+    }
+    if (popupLastCheckedSpan) {
+      popupLastCheckedSpan.textContent = stats.checkedAt ? new Date(stats.checkedAt).toLocaleTimeString() : 'N/A';
+    }
+    if (popupNewChaptersSpan) {
+      popupNewChaptersSpan.textContent = stats.updatesFound !== undefined ? stats.updatesFound : 'N/A';
+    }
+  }
+
+  // Load initial status from storage
+  browser.storage.local.get('lastCheckStats').then(data => {
+    if (data.lastCheckStats) {
+      updatePopupStatus(data.lastCheckStats);
+    }
+  }).catch(error => {
+    console.error("Error loading lastCheckStats for popup:", error);
+    // Optionally set to N/A on error
+    updatePopupStatus(null);
+  });
+
+  // Listen for live updates from background script
+  browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
+    if (request.command === "fullCheckCompleted" && request.source === "background") {
+      // Use the more complete stats from the message for consistency
+      updatePopupStatus({
+        checkedAt: request.checkedAt || new Date().toISOString(), // Prefer checkedAt from message if available
+        updatesFound: request.newUpdatesCount
+      });
+      setPopupMessage(request.status || "Check complete.");
+      // Reset folder selection UI if it was open
+      popupFolderSelectionContainer.classList.add('hidden');
+      popupStartFolderCheckButton.classList.add('hidden');
+      popupCheckSpecificFoldersButton.disabled = false;
+      popupCheckAllButton.disabled = false;
+    } else if (request.command === "updateCheckStatus" && request.source === "background"){
+      // Potentially update a more generic status indicator if added to popup later
+      // For now, the popup focuses on the summary from fullCheckCompleted
+      setPopupMessage(request.status);
+    }
+  });
+
+  // Button actions
+  if (popupCheckAllButton) {
+    popupCheckAllButton.addEventListener('click', () => {
+      // Display some immediate feedback in the popup if desired, e.g., "Checking..."
+      // Though the popup will close quickly.
+      setPopupMessage("Initiating quick check for all manhwa...");
+      browser.runtime.sendMessage({ command: "checkManhwa" }) // No folders = check all
+        .then(() => {
+          window.close(); // Close popup after initiating check
+        })
+        .catch(err => {
+          console.error("Error sending checkManhwa (all) from popup:", err);
+          setPopupMessage("Error starting quick check.", true);
+        });
+    });
+  }
+
+  if (openUpdatesPageButton) {
+    openUpdatesPageButton.addEventListener('click', () => {
+      browser.tabs.create({ url: browser.runtime.getURL('updates.html') });
+      window.close(); // Close popup
+    });
+  }
+
+  if (openOptionsButton) {
+    openOptionsButton.addEventListener('click', () => {
+      browser.runtime.openOptionsPage();
+      window.close(); // Close popup
+    });
+  }
+
+  function setPopupMessage(message, isError = false) {
+    if (popupCurrentStatusP) {
+      popupCurrentStatusP.textContent = message;
+      popupCurrentStatusP.style.color = isError ? 'red' : 'inherit';
+    }
+  }
+
+  function populatePopupFolderSelection(folders, lastCheckedFolders) {
+    popupFolderSelectionContainer.innerHTML = '<p>Select folders:</p>'; // Clear previous
+    if (!folders || folders.length === 0) {
+      popupFolderSelectionContainer.innerHTML = '<p>No bookmark folders found.</p>';
+      popupStartFolderCheckButton.classList.add('hidden');
+      return;
+    }
+    folders.sort().forEach(folderName => {
+      const div = document.createElement('div');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      const safeId = `popup_folder_cb_${folderName.replace(/[^a-zA-Z0-9-_]/g, '_')}`;
+      checkbox.id = safeId;
+      checkbox.value = folderName;
+      checkbox.checked = (!lastCheckedFolders || lastCheckedFolders.length === 0) ? true : lastCheckedFolders.includes(folderName);
+      const label = document.createElement('label');
+      label.htmlFor = safeId;
+      label.textContent = folderName === '_NoFolder_' ? 'Uncategorized' : folderName;
+      div.appendChild(checkbox);
+      div.appendChild(label);
+      popupFolderSelectionContainer.appendChild(div);
+    });
+    popupFolderSelectionContainer.classList.remove('hidden');
+    popupStartFolderCheckButton.classList.remove('hidden');
+    popupStartFolderCheckButton.disabled = false;
+  }
+
+  if (popupCheckSpecificFoldersButton) {
+    popupCheckSpecificFoldersButton.addEventListener('click', async () => {
+      setPopupMessage("Loading folders...");
+      popupCheckSpecificFoldersButton.disabled = true;
+      popupCheckAllButton.disabled = true; // Disable other check button too
+      try {
+        const [foldersResponse, storageData] = await Promise.all([
+          browser.runtime.sendMessage({ command: "getBookmarkFolders" }),
+          browser.storage.local.get('lastCheckStats')
+        ]);
+        const folders = (foldersResponse && foldersResponse.folders) ? foldersResponse.folders : [];
+        const lastCheckedFolders = (storageData.lastCheckStats && storageData.lastCheckStats.foldersChecked) ? storageData.lastCheckStats.foldersChecked : [];
+        populatePopupFolderSelection(folders, lastCheckedFolders);
+        setPopupMessage("Select folders and start check.");
+      } catch (err) {
+        console.error("Error fetching folders for popup:", err);
+        setPopupMessage("Error loading folders.", true);
+        popupCheckSpecificFoldersButton.disabled = false; // Re-enable
+        popupCheckAllButton.disabled = false;
+      }
+    });
+  }
+
+  if (popupStartFolderCheckButton) {
+    popupStartFolderCheckButton.addEventListener('click', () => {
+      const selectedFolders = [];
+      popupFolderSelectionContainer.querySelectorAll('input[type="checkbox"]:checked').forEach(cb => {
+        selectedFolders.push(cb.value);
+      });
+      if (selectedFolders.length === 0) {
+        alert("Please select at least one folder.");
+        return;
+      }
+      setPopupMessage("Initiating check for selected folders...");
+      browser.runtime.sendMessage({ command: "checkManhwa", folders: selectedFolders })
+        .then(() => { /* Popup will likely close or be updated by fullCheckCompleted */ })
+        .catch(err => {
+          console.error("Error sending checkManhwa (specific folders) from popup:", err);
+          setPopupMessage("Error starting check.", true);
+        });
+      // Optionally disable buttons again here, but fullCheckCompleted should handle final state
+    });
+  }
 
   // Initial load
   loadLastCheckStats();

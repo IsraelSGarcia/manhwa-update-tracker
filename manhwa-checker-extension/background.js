@@ -615,16 +615,13 @@ async function getChapterFromHistory(seriesUrl, seriesTitle) {
     return highestChapterFromHistory;
 }
 
-async function checkAllManhwa() {
+async function checkAllManhwa(options = {}) {
   console.log("[BACKGROUND] checkAllManhwa triggered");
-  const startTime = performance.now(); // Record start time
+  const { foldersToCheck } = options;
+  const startTime = performance.now();
   let overallCheckStatus = "Processing...";
-  let newUpdatesFoundOverall = 0; // This will be newChapterDetails.length
-
-  // To store the flat list of manhwa with NEW chapters (for badge, current notifications)
+  let newUpdatesFoundOverall = 0;
   let newChapterDetails = []; 
-
-  // New: To store all manhwa, grouped by folder and new chapter status
   let newChaptersByFolder = {};
   let noNewChaptersByFolder = {};
 
@@ -632,19 +629,60 @@ async function checkAllManhwa() {
     if (browser && browser.runtime) {
         browser.runtime.sendMessage({ command: "updateCheckStatus", status: "Starting checks...", source: "background" });
     }
-    const manhwaList = await getManhwaList();
+    let manhwaList = await getManhwaList();
+
+    // Filter manhwaList if foldersToCheck is provided
+    if (foldersToCheck && foldersToCheck.length > 0) {
+      console.log(`[BACKGROUND] Checking only for specific folders: ${foldersToCheck.join(', ')}`)
+      manhwaList = manhwaList.filter(item => {
+        const itemFolderName = item.bookmarkFolderName || "_NoFolder_";
+        return foldersToCheck.includes(itemFolderName);
+      });
+      if (manhwaList.length === 0) {
+        overallCheckStatus = `No tracked manhwa found in the selected folder(s): ${foldersToCheck.join(', ')}`;
+      } else {
+        overallCheckStatus = `Checking manhwa in selected folder(s): ${foldersToCheck.join(', ')}`;
+      }
+    } else {
+      console.log("[BACKGROUND] Checking for all tracked manhwa.");
+    }
+
     if (!manhwaList || manhwaList.length === 0) {
-      overallCheckStatus = "No manhwa series being tracked.";
+      // Adjust message if it was due to filtering
+      if (foldersToCheck && foldersToCheck.length > 0 && overallCheckStatus.startsWith("No tracked manhwa found")) {
+        // Message already set
+      } else {
+        overallCheckStatus = "No manhwa series being tracked (or none in selected folders).";
+      }
+      
       if (browser && browser.runtime) {
         browser.runtime.sendMessage({ command: "updateCheckStatus", status: overallCheckStatus, source: "background" });
       }
-      await browser.storage.local.set({ newChapterUpdates: [], lastCheckStats: { duration: (performance.now() - startTime) / 1000, checkedAt: new Date().toISOString(), updatesFound: 0 } });
+      await browser.storage.local.set({ 
+          newChapterUpdates: [], 
+          lastCheckStats: { 
+              duration: (performance.now() - startTime) / 1000, 
+              checkedAt: new Date().toISOString(), 
+              updatesFound: 0,
+              status: overallCheckStatus, // Save the more specific status
+              foldersChecked: foldersToCheck // Optionally store which folders were checked
+          },
+          groupedCheckResults: { 
+              newChaptersByFolder: {},
+              noNewChaptersByFolder: {}
+          }
+      });
       if (browser && browser.runtime) {
         browser.runtime.sendMessage({ 
           command: "fullCheckCompleted", 
           status: overallCheckStatus, 
           duration: (performance.now() - startTime) / 1000,
-          newUpdatesCount: 0
+          newUpdatesCount: 0,
+          groupedResults: { 
+              newChaptersByFolder: {},
+              noNewChaptersByFolder: {}
+          },
+          foldersChecked: foldersToCheck // Send this info too
         });
       }
       return;
@@ -792,15 +830,18 @@ async function checkAllManhwa() {
     const durationSeconds = (endTime - startTime) / 1000;
     console.log(`[BACKGROUND] checkAllManhwa finished in ${durationSeconds.toFixed(2)} seconds.`);
     
+    const finalStatusMessage = overallCheckStatus; // Use the status determined earlier
+
     await browser.storage.local.set({ 
         lastCheckStats: { 
             duration: durationSeconds, 
             checkedAt: new Date().toISOString(),
             updatesFound: newUpdatesFoundOverall,
-            status: overallCheckStatus
+            status: finalStatusMessage,
+            foldersChecked: foldersToCheck // Store which folders were checked
         },
-        newChapterUpdates: newChapterDetails, // Keep this flat list for existing consumers
-        groupedCheckResults: { // New: Store the grouped results
+        newChapterUpdates: newChapterDetails, 
+        groupedCheckResults: { 
             newChaptersByFolder: newChaptersByFolder,
             noNewChaptersByFolder: noNewChaptersByFolder
         }
@@ -809,13 +850,14 @@ async function checkAllManhwa() {
     if (browser && browser.runtime) {
         browser.runtime.sendMessage({
           command: "fullCheckCompleted",
-          status: overallCheckStatus,
+          status: finalStatusMessage,
           duration: durationSeconds,
           newUpdatesCount: newUpdatesFoundOverall,
-          groupedResults: { // New: Send grouped results in message
+          groupedResults: { 
               newChaptersByFolder: newChaptersByFolder,
               noNewChaptersByFolder: noNewChaptersByFolder
           },
+          foldersChecked: foldersToCheck, // Send this info too
           source: "background"
         });
     }
@@ -834,14 +876,29 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     } else {
         console.warn("[BACKGROUND] browser.tabs API not available to close tab.");
     }
-    return false; // Indicate that sendResponse will not be called asynchronously
+    return false; 
   } else if (request.command === "checkManhwa") {
-    console.log("[BACKGROUND] 'checkManhwa' command received. Initiating checkAllManhwa.");
-    checkAllManhwa(); // Fire and forget; checkAllManhwa handles its own messaging.
-    sendResponse({ status: "Check process initiated by background script." });
-    return false; // sendResponse was called synchronously.
+    console.log("[BACKGROUND] 'checkManhwa' command received.", request);
+    // Pass folders from request to checkAllManhwa
+    checkAllManhwa({ foldersToCheck: request.folders }); 
+    sendResponse({ status: "Check process initiated by background script for specified folders." });
+    return false; 
+  } else if (request.command === "getBookmarkFolders") {
+    console.log("[BACKGROUND] 'getBookmarkFolders' command received.");
+    getManhwaList().then(manhwaList => {
+      const folderNames = new Set();
+      if (manhwaList && manhwaList.length > 0) {
+        manhwaList.forEach(item => {
+          folderNames.add(item.bookmarkFolderName || "_NoFolder_");
+        });
+      }
+      const sortedFolders = Array.from(folderNames).sort();
+      sendResponse({ folders: sortedFolders });
+    }).catch(error => {
+      console.error("[BACKGROUND] Error fetching manhwa list for getBookmarkFolders:", error);
+      sendResponse({ folders: [], error: error.message });
+    });
+    return true; // Indicates that sendResponse will be called asynchronously.
   }
-  // To keep the channel open for other asynchronous responses from other handlers (if any):
-  // return true; 
-  // But since both current handlers are sync or manage their own async comms, returning false or nothing is fine.
+  // return true; // Keep this commented unless other async handlers are added.
 }); 

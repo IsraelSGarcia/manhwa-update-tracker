@@ -5,51 +5,130 @@
   <link rel="stylesheet" href="style.css">
   <title>Manhwa Checker</title>
   <style>
-    /* Basic popup-specific styling - can be moved to a popup.css if it grows */
-    body.popup-body {
-        min-width: 300px; /* Adjust as needed */
-        padding: 10px;
-        background-color: var(--light-bg); /* Use Frutiger Aero background */
+    /* Consolidated and refined popup-specific styling */
+    body {
+        min-width: 270px; /* Reduced */
+        max-width: 300px; /* Reduced */
+        padding: 8px;     /* Reduced */
+        margin: 0;
+        font-family: sans-serif;
+        background-color: var(--light-bg, #f4f4f4);
+        color: var(--text-color, #333);
+        box-sizing: border-box; /* Added for body */
     }
-    .popup-body h3 {
+
+    .container {
+        /* Assuming .container is styled in style.css for overall width management.
+           If it adds padding that causes overflow, this needs to be addressed there
+           or overridden here. For now, ensure its children behave. */
+        box-sizing: border-box; 
+    }
+
+    h3 {
         margin-top: 0;
-        margin-bottom: 10px;
+        margin-bottom: 10px; /* Reduced */
         text-align: center;
+        color: var(--header-color, #333);
+        font-size: 1.1em; /* Slightly reduced */
+        box-sizing: border-box;
     }
-    #checkManhwaButton {
-        width: 100%;
-        margin-bottom: 8px;
-    }
-    #status {
+
+    .popup-status {
+        margin-bottom: 10px; /* Reduced */
         text-align: center;
-        padding: 8px;
-        border-radius: var(--border-radius);
-        background-color: var(--aero-glass-bg);
-        border: 1px solid var(--aero-glass-border);
-        margin-bottom: 8px;
-        min-height: 20px; /* Ensure space even when empty */
-        font-size: 0.9em;
+        box-sizing: border-box;
     }
-    #viewNewChaptersButton {
+    .popup-status p {
+        margin: 4px 0; /* Slightly reduced */
+        font-size: 0.85em; /* Slightly reduced */
+    }
+
+    .popup-actions button,
+    #popupStartFolderCheckButton {
+        display: block;
         width: 100%;
+        margin: 6px 0; /* Reduced */
+        padding: 8px;  /* Reduced */
+        box-sizing: border-box;
+        border: 1px solid var(--button-border-color, #ccc);
+        background-color: var(--button-bg-color, #007bff);
+        color: var(--button-text-color, white);
+        border-radius: var(--border-radius, 4px);
+        cursor: pointer;
+        font-size: 0.9em; /* Added for consistency */
     }
-    .popup-footer {
-        margin-top: 15px;
-        padding-top: 10px;
-        border-top: 1px solid var(--aero-glass-border);
-        text-align: right;
+    .popup-actions button:hover,
+    #popupStartFolderCheckButton:hover {
+        background-color: var(--button-hover-bg-color, #0056b3);
     }
+
+    #popupFolderSelectionContainer {
+        margin-top: 8px;  /* Reduced */
+        margin-bottom: 8px; /* Reduced */
+        max-height: 100px; /* Reduced */
+        overflow-y: auto;
+        border: 1px solid var(--container-border-color, #ccc);
+        padding: 6px;     /* Reduced */
+        background-color: var(--container-bg-color, #f9f9f9);
+        border-radius: var(--border-radius, 4px);
+        box-sizing: border-box;
+    }
+    #popupFolderSelectionContainer p {
+        margin-top: 0;
+        margin-bottom: 6px; /* Reduced */
+        font-size: 0.85em; /* Reduced */
+        color: var(--secondary-text-color, #555);
+    }
+    #popupFolderSelectionContainer div {
+        margin-bottom: 3px; /* Reduced */
+        display: flex;
+        align-items: center;
+    }
+    #popupFolderSelectionContainer input[type="checkbox"] {
+        margin-right: 6px; /* Reduced */
+        transform: scale(0.9); /* Make checkbox slightly smaller */
+    }
+    #popupFolderSelectionContainer label {
+        font-size: 0.85em; /* Reduced */
+        color: var(--text-color, #333);
+        flex-grow: 1;
+    }
+
+    .hidden {
+        display: none !important;
+    }
+
+    .info-message {
+        font-size: 0.85em; /* Reduced */
+        color: var(--info-message-color, #337ab7);
+        min-height: 1.1em; /* Adjusted */
+        margin-top: 4px;   /* Reduced */
+        box-sizing: border-box;
+    }
+
   </style>
 </head>
-<body class="popup-body">
-  <h3>Manhwa Checker</h3>
-  <button id="checkManhwaButton">Check Manhwa</button>
-  <div id="status">Loading...</div>
-  <div id="lastCheckInfo" style="text-align: center; font-size: 0.8em; margin-bottom: 8px; min-height: 1em;"></div>
-  <button id="viewNewChaptersButton" class="btn-success" style="display:none;">View New Chapters</button>
+<body>
+  <div class="container">
+    <h3>Manhwa Checker</h3>
+    
+    <div class="popup-status">
+        <p>Last Check: <span id="popupLastChecked">N/A</span></p>
+        <p>New Chapters: <span id="popupNewChapters">N/A</span></p>
+        <p id="popupCurrentStatus" class="info-message"></p>
+    </div>
 
-  <div class="popup-footer">
-      <a href="#" id="openOptionsPage">Options</a>
+    <div id="popupFolderSelectionContainer" class="hidden">
+        <!-- Checkboxes will be populated here by popup.js -->
+    </div>
+    <button id="popupStartFolderCheckButton" class="hidden">Check Selected Folders</button>
+
+    <div class="popup-actions">
+        <button id="popupCheckSpecificFoldersButton">Check Specific Folders...</button>
+        <button id="popupCheckAllButton">Quick Check All</button>
+        <button id="openUpdatesPageButton">View Full Update Page</button>
+        <button id="openOptionsButton">Extension Options</button>
+    </div>
   </div>
 
   <script src="popup.js"></script>
