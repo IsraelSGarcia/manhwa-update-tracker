@@ -370,6 +370,104 @@ async function parseLatestChapterFromSite(htmlContent, item) {
   return null; 
 }
 
+// New function to attempt fetching chapters for mangaforfree.com via AJAX
+async function fetchChaptersViaMangaForFreeAjax(item) {
+  console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] Attempting AJAX chapter fetch for ${item.title}`);
+  try {
+    // 1. Fetch the main manga page to get the post ID
+    const mainPageHtml = await fetchHtml(item.url);
+    if (!mainPageHtml) {
+      console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] Failed to fetch main page HTML for ${item.url}`);
+      return null;
+    }
+
+    // 2. Parse the main page HTML to find the post_id from data-id attribute
+    const postIdMatch = mainPageHtml.match(/id="manga-chapters-holder"[^>]*data-id="(\d+)"/);
+    const postId = postIdMatch ? postIdMatch[1] : null;
+
+    if (!postId) {
+      console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] Could not find post_id (data-id) on ${item.url}`);
+      return null;
+    }
+    console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] Found post_id: ${postId} for ${item.url}`);
+
+    // 3. Prepare data for the AJAX request
+    const formData = new FormData();
+    formData.append('action', 'manga_get_chapters');
+    formData.append('manga', postId); // Corrected parameter name from 'post' to 'manga'
+
+    // 4. Make the AJAX request to load chapters
+    const ajaxUrl = new URL('/wp-admin/admin-ajax.php', item.url).href; // Assumes same domain
+    const response = await fetch(ajaxUrl, {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!response.ok) {
+      console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] AJAX request failed for ${item.url} - Status: ${response.status}`);
+      return null;
+    }
+
+    const chaptersHtml = await response.text();
+    if (!chaptersHtml) {
+      console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] AJAX response contained no HTML for ${item.url}`);
+      return null;
+    }
+
+    // 5. Parse the returned HTML snippet (which contains the chapter list)
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(chaptersHtml, "text/html");
+    // Query directly on the parsed document/fragment.
+    // The response is a list of LIs inside a UL, potentially wrapped in other divs.
+    const chapterElements = doc.querySelectorAll('ul.version-chap li.wp-manga-chapter a'); 
+    
+    if (chapterElements.length === 0) {
+      // Fallback selector if the primary one fails (e.g. if the UL itself is the root of the fragment)
+      const fallbackElements = doc.querySelectorAll('li.wp-manga-chapter a');
+      if (fallbackElements.length > 0) {
+         console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] Using fallback selector for chapter elements for ${item.url}`);
+         chapterElements = fallbackElements; 
+      } else {
+        console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] No chapter elements found in AJAX response (main and fallback selectors) for ${item.url}`);
+        console.log("[DEBUG fetchChaptersViaMangaForFreeAjax] AJAX Response HTML (first 500 chars):", chaptersHtml.substring(0,500));
+        return null;
+      }
+    }
+
+    let highestChapter = -1;
+    const keywordChapterRegex = /(?:chapter|ch\.?|episode|ep\.?|capitulo|cap\.?|ตอนที่|ตอน)[\s\-\/_]*(\d+(?:\.\d+)?)/i;
+    const generalChapterNumberRegex = /(\d+(?:\.\d+)?)/;
+
+    chapterElements.forEach(element => {
+      const textContent = element.textContent.trim();
+      let num = -1;
+      const keywordMatch = textContent.match(keywordChapterRegex);
+      if (keywordMatch && keywordMatch[1]) {
+        num = parseFloat(keywordMatch[1]);
+      } else {
+        const generalMatch = textContent.match(generalChapterNumberRegex);
+        if (generalMatch && generalMatch[1]) {
+          num = parseFloat(generalMatch[1]);
+        }
+      }
+      if (!isNaN(num) && num > highestChapter) {
+        highestChapter = num;
+      }
+    });
+
+    if (highestChapter !== -1) {
+      console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] Successfully extracted highest chapter: ${highestChapter} for ${item.title}`);
+      return highestChapter;
+    }
+    console.log(`[DEBUG fetchChaptersViaMangaForFreeAjax] Could not extract a chapter number from AJAX response for ${item.title}`);
+    return null;
+
+  } catch (error) {
+    console.error(`[DEBUG fetchChaptersViaMangaForFreeAjax] Error during AJAX chapter fetch for ${item.title}:`, error);
+    return null;
+  }
+}
+
 async function getChapterFromHistory(seriesUrl, seriesTitle) {
     if (typeof browser === "undefined" || typeof browser.history === "undefined") {
         return null;
@@ -510,23 +608,28 @@ async function checkAllManhwa() {
       latestChapterOnSite = null; // Initialize latestChapterOnSite
 
       if (item.url.includes("mangaforfree.com")) {
-        console.log(`[BACKGROUND] mangaforfree.com detected. Forcing tab-based parsing for ${item.url}.`);
-        // directParseResult remains null, htmlContent remains null, latestChapterOnSite remains null
-        // This will ensure it falls into tab-based parsing.
+        console.log(`[BACKGROUND] mangaforfree.com detected. Attempting AJAX parse for ${item.url}.`);
+        directParseResult = await fetchChaptersViaMangaForFreeAjax(item);
+        latestChapterOnSite = directParseResult;
+        if (latestChapterOnSite !== null) {
+          console.log(`[BACKGROUND] mangaforfree.com AJAX parse success for ${item.url}, Chapter: ${latestChapterOnSite}`);
+        } else {
+          console.log(`[BACKGROUND] mangaforfree.com AJAX parse failed for ${item.url}. Will fall back to tab parsing.`);
+        }
       } else {
         // For OmegaScans and all other sites, attempt direct fetch/parse first.
         // OmegaScans has its API logic within parseLatestChapterFromSite.
-        if (!item.url.includes("omegascans.org")) { // Don't fetch HTML for omegascans if API is primary and parseLatestChapterFromSite handles it
+        if (!item.url.includes("omegascans.org")) { 
             htmlContent = await fetchHtml(item.url);
-        } // For omegascans, htmlContent might remain null if parseLatestChapterFromSite solely relies on API.
+        } 
         
         directParseResult = await parseLatestChapterFromSite(htmlContent, item);
         latestChapterOnSite = directParseResult;
       }
       
-      // Fallback to tab-based parsing if direct parse resulted in null/0 (or was skipped for mangaforfree)
+      // Fallback to tab-based parsing if direct parse (including AJAX attempt for mangaforfree) resulted in null/0
       if (latestChapterOnSite === null || latestChapterOnSite === 0) { 
-        console.log(`[BACKGROUND] Direct parse result for ${item.title} was ${latestChapterOnSite}. Attempting tab-based parsing.`);
+        console.log(`[BACKGROUND] Direct/AJAX parse result for ${item.title} was ${latestChapterOnSite}. Attempting tab-based parsing.`);
         const tabParseResult = await parseChapterInNewTab(item);
         if (tabParseResult !== null) {
           console.log(`[BACKGROUND] Tab-based parsing for ${item.title} found: ${tabParseResult}. Direct parse was: ${directParseResult}.`);
