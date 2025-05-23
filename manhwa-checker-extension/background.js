@@ -1,12 +1,5 @@
 const DEFAULT_MANHWA_LIST = [];
 
-// List of hostnames that should use tab-based parsing
-const SITES_REQUIRING_TAB_PARSING = [
-  "mangaforfree.com",
-  "toonily.me",
-  // Add other hostnames here if they also need this method
-];
-
 async function getManhwaList() {
   try {
     let data = await browser.storage.local.get("manhwaList");
@@ -277,6 +270,7 @@ async function parseLatestChapterFromSite(htmlContent, item) {
     
     doc.querySelectorAll('script, style, noscript, iframe, head').forEach(el => el.remove());
     
+    console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, body.innerHTML for generic search (direct HTML, first 2000 chars): ${doc.body ? doc.body.innerHTML.substring(0,2000) : 'NO_BODY_TAG'}`);
     const bodyText = doc.body ? doc.body.textContent : htmlContent; 
     console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, bodyText for generic search (direct HTML, first 500 chars): ${bodyText.substring(0,500)}`);
 
@@ -438,36 +432,32 @@ async function checkAllManhwa() {
     }
     
     let effectiveLastReadChapter = manhwaList[i].lastReadChapter; 
-    let siteHostname = "";
-    try {
-        siteHostname = new URL(item.url).hostname;
-    } catch (e) {
-        console.error(`[DEBUG checkAllManhwa] Invalid URL for ${item.title}: ${item.url}`);
-        errorsEncountered++;
-        continue;
-    }
 
-    if (SITES_REQUIRING_TAB_PARSING.some(host => siteHostname.includes(host))) {
-        console.log(`[DEBUG checkAllManhwa] Using TAB PARSING for ${item.title}`);
-        try {
-            latestChapterOnSite = await parseChapterInNewTab(item);
-            console.log(`[DEBUG checkAllManhwa] Tab parsing for ${item.title} resulted in: ${latestChapterOnSite}`);
-        } catch (e) {
-            console.error(`[DEBUG checkAllManhwa] Error during tab parsing for ${item.title}: ${e.message}`);
-            errorsEncountered++;
-        }
-    } else if (item.url.includes("omegascans.org")) {
+    if (item.url.includes("omegascans.org")) {
         console.log(`[DEBUG checkAllManhwa] Using OMEGASCANS API for ${item.title}`);
         latestChapterOnSite = await parseLatestChapterFromOmegaScansAPI(item);
     } else {
-        console.log(`[DEBUG checkAllManhwa] Using direct HTML FETCH for ${item.title}`);
+        // Default to direct HTML fetch and parse first
+        console.log(`[DEBUG checkAllManhwa] Attempting direct HTML FETCH for ${item.title}`);
         const htmlContent = await fetchHtml(item.url);
         console.log(`[DEBUG checkAllManhwa] For ${item.title}, fetchHtml returned: ${htmlContent ? 'HTML_CONTENT_RECEIVED' : 'NULL'}`);
-        if (!htmlContent) {
-            errorsEncountered++;
-            continue; 
+        
+        if (htmlContent) {
+            latestChapterOnSite = await parseLatestChapterFromSite(htmlContent, item);
+            console.log(`[DEBUG checkAllManhwa] Direct parse for ${item.title} resulted in: ${latestChapterOnSite}`);
         }
-        latestChapterOnSite = await parseLatestChapterFromSite(htmlContent, item);
+
+        // If direct fetch failed OR direct parse failed, try tab parsing as a fallback
+        if (!htmlContent || latestChapterOnSite === null) {
+            console.log(`[DEBUG checkAllManhwa] Direct fetch/parse failed or incomplete for ${item.title}. Falling back to TAB PARSING.`);
+            try {
+                latestChapterOnSite = await parseChapterInNewTab(item);
+                console.log(`[DEBUG checkAllManhwa] Tab parsing for ${item.title} (fallback) resulted in: ${latestChapterOnSite}`);
+            } catch (e) {
+                console.error(`[DEBUG checkAllManhwa] Error during fallback tab parsing for ${item.title}: ${e.message}`);
+                errorsEncountered++; // Increment error if fallback also fails critically
+            }
+        }
     }
 
     if (latestChapterOnSite !== null) {
