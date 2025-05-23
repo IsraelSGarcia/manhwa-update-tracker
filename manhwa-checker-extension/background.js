@@ -517,7 +517,7 @@ async function fetchChaptersViaMangaForFreeAjax(item) {
       const keywordMatch = textContent.match(keywordChapterRegex);
       if (keywordMatch && keywordMatch[1]) {
         num = parseFloat(keywordMatch[1]);
-      } else {
+        } else {
         const generalMatch = textContent.match(generalChapterNumberRegex);
         if (generalMatch && generalMatch[1]) {
           num = parseFloat(generalMatch[1]);
@@ -542,7 +542,7 @@ async function fetchChaptersViaMangaForFreeAjax(item) {
 }
 
 // SHARED private helper function for chapter parsing from a list of history items
-function _parseChapterFromHistoryItems(historyItems, seriesUrl, debugPrefix = "HISTORY") {
+function _parseChapterFromHistoryItems(historyItems, seriesUrl, debugPrefix = "HISTORY", seriesTitle = "") {
   let latestReadChapter = 0;
   if (!historyItems || historyItems.length === 0) {
     return latestReadChapter;
@@ -559,9 +559,36 @@ function _parseChapterFromHistoryItems(historyItems, seriesUrl, debugPrefix = "H
   }
   // If no timestamps, process in the order received (browser.history.search often returns recent first anyway)
 
+  // For Bato.to/Mto.to, check if the item's title significantly matches the provided seriesTitle
+  // This is an additional filter specific to Bato/Mto broader history search results
+  const isBatoOrMto = seriesUrl.includes("bato.to") || seriesUrl.includes("mto.to");
+
   for (const item of sortableItems) { // item is from a history source
     let chapterNumber = 0;
     let parsedFrom = "";
+
+    // If it's Bato/Mto and a seriesTitle was provided for context, 
+    // ensure the history item title is a close match to the series title before proceeding.
+    if (isBatoOrMto && seriesTitle && item.title) {
+      // Normalize titles for comparison: lowercase and remove common non-alphanumeric characters
+      const normalize = (str) => str.toLowerCase().replace(/[^a-z0-9\s]/gi, '').replace(/\s+/g, ' ').trim();
+      const normalizedItemTitle = normalize(item.title);
+      const normalizedSeriesTitle = normalize(seriesTitle);
+      
+      // Check if the item title starts with a significant portion of the series title
+      // (e.g., at least the first 3 words or 15 characters, whichever is shorter and relevant)
+      const seriesTitleWords = normalizedSeriesTitle.split(' ');
+      const comparisonLength = Math.min(15, normalizedSeriesTitle.length);
+      const significantSeriesTitleStart = normalizedSeriesTitle.substring(0, comparisonLength);
+      
+      // A simple startsWith check might be too strict. Let's check for inclusion of key parts.
+      // More robust: check if item title contains a good chunk of series title.
+      // For now, let's ensure the item title *contains* the significant start of the series title.
+      if (!normalizedItemTitle.includes(significantSeriesTitleStart)) {
+        // console.log(`[${debugPrefix} DEBUG BATO SKIP] History item title "${item.title.substring(0,50)}" does not sufficiently match series "${seriesTitle.substring(0,50)}". Skipping.`);
+        continue; // Skip this history item if titles don't align for Bato/Mto
+      }
+    }
 
     // Bato.to/Mto.to specific logging for this item if relevant (only for standard history, custom history does its own item logging before this function)
     if (debugPrefix === "HISTORY" && item.url && (item.url.includes('bato.to') || item.url.includes('mto.to'))) {
@@ -628,18 +655,36 @@ async function getChapterFromHistory(seriesUrl, seriesTitle) {
   let latestReadChapterInHistory = 0;
   try {
     // Step 1: Get history items from browser.history API
-    // const url = new URL(seriesUrl); // Not strictly needed if searchText is seriesUrl
-    const searchText = seriesUrl; 
-    console.log(`[HISTORY DEBUG] Searching browser history with searchText: '${searchText}' (using seriesUrl)`);
-    const historyItems = await browser.history.search({
-        text: searchText, 
-        maxResults: 50, 
+    const seriesHostname = new URL(seriesUrl).hostname;
+    let historyItems = [];
+
+    if (seriesHostname.includes("bato.to") || seriesHostname.includes("mto.to")) {
+      console.log(`[HISTORY DEBUG] Bato.to/Mto.to series. Searching history with hostname: '${seriesHostname}' and full series title: '${seriesTitle}'`);
+      historyItems = await browser.history.search({
+        text: seriesHostname, // Broader search for Bato
+        maxResults: 100, // Potentially more items to sift through
         startTime: 0 
-    });
-    console.log(`[HISTORY DEBUG] Found ${historyItems.length} history items from browser search for query '${searchText}'.`);
+      });
+      // Further filter in memory because 'text' search on hostname alone can be too broad.
+      // We need items that are likely related to *any* series on that host,
+      // and then _parseChapterFromHistoryItems will use the specific seriesTitle.
+      // This is a bit of a heuristic. The title check in _parseChapterFromHistoryItems becomes crucial.
+      historyItems = historyItems.filter(hItem => hItem.title && hItem.title.toLowerCase().includes(seriesTitle.toLowerCase().substring(0, Math.min(seriesTitle.length, 20)))); // Match first 20 chars of title
+       console.log(`[HISTORY DEBUG] Found ${historyItems.length} history items potentially related to '${seriesTitle}' on host '${seriesHostname}' after initial filter.`);
+        } else {
+      const searchText = seriesUrl; 
+      console.log(`[HISTORY DEBUG] Searching browser history with searchText: '${searchText}' (using seriesUrl)`);
+      historyItems = await browser.history.search({
+          text: searchText, 
+          maxResults: 50, 
+          startTime: 0 
+      });
+    }
+    console.log(`[HISTORY DEBUG] Found ${historyItems.length} history items from browser search for processing.`);
 
     // Step 2: Process these items using the shared parser
-    latestReadChapterInHistory = _parseChapterFromHistoryItems(historyItems, seriesUrl, "HISTORY");
+    // Pass seriesTitle to _parseChapterFromHistoryItems for Bato/Mto matching refinement.
+    latestReadChapterInHistory = _parseChapterFromHistoryItems(historyItems, seriesUrl, "HISTORY", seriesTitle);
 
   } catch (error) {
     console.error(`[HISTORY DEBUG] Error accessing browser history or processing items for ${seriesUrl}: ${error.name}: ${error.message}`, error);
@@ -688,7 +733,7 @@ async function getChapterFromExtensionHistory(seriesUrl, seriesTitle) {
         relevantHistoryItemsForSeries = fullCustomHistory.filter(hItem => {
             try {
                 return hItem.url && hItem.url.startsWith(seriesUrl);
-            } catch (e) {
+    } catch (e) {
                 console.warn(`[CUSTOM HISTORY DEBUG] Error during standard URL check in filter (seriesUrl: ${seriesUrl}, hItem.url: ${hItem.url}):`, e.message);
                 return false;
             }
@@ -715,6 +760,7 @@ async function checkAllManhwa(options = {}) {
   let newChapterDetails = []; 
   let newChaptersByFolder = {};
   let noNewChaptersByFolder = {};
+  let updatedManhwaInfoForStorage = false; // Initialize here
   
   // Determine global history source based on environment
   let globalHistorySource;
@@ -802,7 +848,7 @@ async function checkAllManhwa(options = {}) {
         browser.runtime.sendMessage({ command: "updateCheckStatus", status: progressMessage, source: "background" });
       }
 
-      let latestChapterOnSite = null;
+    let latestChapterOnSite = null;
       let htmlContent = null;
       let effectiveLastReadChapter = item.lastReadChapter || 0;
       let chapterFromHistory = 0; 
@@ -828,8 +874,10 @@ async function checkAllManhwa(options = {}) {
         if (chapterFromHistory > effectiveLastReadChapter) {
           console.log(`[BACKGROUND] Updating last read for ${item.title} from history (${historySourceAttempted}): ${chapterFromHistory} (was ${effectiveLastReadChapter})`);
           effectiveLastReadChapter = chapterFromHistory;
+          item.lastReadChapter = effectiveLastReadChapter; // Update the item in the manhwaList directly
+          updatedManhwaInfoForStorage = true; // Set to true if any item's lastReadChapter is updated
         }
-      } catch (e) {
+    } catch (e) {
         console.warn(`[BACKGROUND] Error during history fetching for ${item.title} (attempted: ${historySourceAttempted}): ${e.message}.`);
         historySourceAttempted += " (Error)"; 
       }
@@ -869,7 +917,7 @@ async function checkAllManhwa(options = {}) {
           } else {
             console.log(`[BACKGROUND] Tab result (${tabParseResult}) not better than or equal to direct (${directParseResult}). Sticking with direct for ${item.title}.`);
           }
-        } else {
+    } else {
           console.log(`[BACKGROUND] Tab-based parsing did not yield a chapter for ${item.title}. Sticking with direct parse result: ${directParseResult}`);
         }
       }
@@ -893,7 +941,7 @@ async function checkAllManhwa(options = {}) {
           title: item.title,
           url: item.url,
           latestChapterOnSite: latestChapterOnSite,
-          lastReadChapter: effectiveLastReadChapter,
+          lastReadChapter: effectiveLastReadChapter, 
           timestamp: new Date().toISOString(),
           bookmarkFolderId: item.bookmarkFolderId,
           bookmarkFolderName: item.bookmarkFolderName
@@ -916,6 +964,12 @@ async function checkAllManhwa(options = {}) {
         }
         noNewChaptersByFolder[folderName].push(processedManhwaInfo);
       }
+    }
+
+    // Persist manhwaList if any lastReadChapter was updated from history
+    if (updatedManhwaInfoForStorage) {
+      await saveManhwaList(manhwaList); // manhwaList now contains updated lastReadChapter values
+      console.log("[BACKGROUND] Updated manhwaList with latest lastReadChapter values saved to storage.");
     }
 
     newUpdatesFoundOverall = newChapterDetails.length; // Update count based on the flat list

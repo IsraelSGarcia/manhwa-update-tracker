@@ -13,8 +13,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const popupCheckAllButton = document.getElementById('popupCheckAllButton');
   const openUpdatesPageButton = document.getElementById('openUpdatesPageButton');
   const openOptionsButton = document.getElementById('openOptionsButton');
+  const overallStatusDiv = document.getElementById('overallStatus');
+  const viewCustomHistoryButton = document.getElementById('viewCustomHistoryButton'); // New button
 
-  // Removed bookmark-related element retrievals
+  let isCurrentlyChecking = false;
+  let isPcEnvironment = true; // Assume PC by default, will be updated
 
   // Initial status
   if (statusMessage) statusMessage.textContent = 'Ready. Click button to check.';
@@ -40,36 +43,42 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  // Load last check stats on popup open
-  async function loadLastCheckStats() {
-    try {
-      const data = await browser.storage.local.get('lastCheckStats');
+  // Function to request last check stats and update UI
+  function loadLastCheckStats() {
+    browser.storage.local.get('lastCheckStats').then(data => {
       if (data.lastCheckStats) {
-        const { duration, checkedAt, updatesFound, status } = data.lastCheckStats;
-        let displayStatus = status || "Previous check status unavailable.";
-        // Avoid showing "Processing..." or "Starting checks..." if that was the last stored status
-        if (displayStatus.toLowerCase().includes("processing...") || displayStatus.toLowerCase().includes("starting checks...")) {
-            displayStatus = "Ready. Click button to check.";
+        const stats = data.lastCheckStats;
+        let statusText = `${stats.status || 'Status not available.'} (Last checked: ${stats.checkedAt ? new Date(stats.checkedAt).toLocaleTimeString() : 'N/A'})`;
+        if (overallStatusDiv) overallStatusDiv.textContent = statusText;
+        
+        // Determine environment from last check stats for button visibility
+        if (stats.deviceEnvironment && stats.deviceEnvironment.toLowerCase().includes('mobile')) {
+          isPcEnvironment = false;
         }
-        updateDisplay(displayStatus, duration, updatesFound);
-        if (checkedAt) {
-            const lastCheckedDate = new Date(checkedAt);
-            if (lastCheckInfo && duration === null && updatesFound === null) { // Only if not already set by updateDisplay
-                 lastCheckInfo.textContent = `Last checked: ${lastCheckedDate.toLocaleString()}`;
-            } else if (lastCheckInfo && lastCheckInfo.textContent) {
-                 lastCheckInfo.textContent += ` (at ${lastCheckedDate.toLocaleTimeString()})`;
-            } else if (lastCheckInfo) {
-                 lastCheckInfo.textContent = `Last checked: ${lastCheckedDate.toLocaleString()}`;
-            }
+        if (viewCustomHistoryButton && !isPcEnvironment) {
+          viewCustomHistoryButton.style.display = 'block';
+        }
+
+        updateDisplay(stats.status, stats.duration, stats.updatesFound);
+        if (stats.checkedAt) {
+          const lastCheckedDate = new Date(stats.checkedAt);
+          if (lastCheckInfo && stats.duration === null && stats.updatesFound === null) { // Only if not already set by updateDisplay
+            lastCheckInfo.textContent = `Last checked: ${lastCheckedDate.toLocaleString()}`;
+          } else if (lastCheckInfo && lastCheckInfo.textContent) {
+            lastCheckInfo.textContent += ` (at ${lastCheckedDate.toLocaleTimeString()})`;
+          } else if (lastCheckInfo) {
+            lastCheckInfo.textContent = `Last checked: ${lastCheckedDate.toLocaleString()}`;
+          }
         }
       } else {
         updateDisplay('Ready. Click button to check.');
       }
-    } catch (e) {
-      console.error("Error loading last check stats:", e);
+    }).catch(error => {
+      console.error("Error loading last check stats:", error);
       updateDisplay('Error loading status.');
-    }
-    checkAndUpdateViewChaptersButtonVisibility(); // Also update button based on stored updates
+    }).finally(() => {
+      checkAndUpdateViewChaptersButtonVisibility(); // Also update button based on stored updates
+    });
   }
 
   // --- Event Listeners ---
@@ -122,7 +131,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.lastCheckStats && data.lastCheckStats.updatesFound === 0 && data.lastCheckStats.status && !data.lastCheckStats.status.toLowerCase().includes("error")) {
              viewNewChaptersButton.style.display = 'none'; // Explicitly hide if last check was successful with 0 updates
         } else if (!data.lastCheckStats) { // No stats at all, probably first run or cleared
-            viewNewChaptersButton.style.display = 'none';
+        viewNewChaptersButton.style.display = 'none';
         }
         // Otherwise, keep its current state (might be hidden by default or from a previous failed check)
       }
@@ -139,7 +148,21 @@ document.addEventListener('DOMContentLoaded', () => {
             // Display ongoing status updates from the background script
             updateDisplay(request.status);
         } else if (request.command === "fullCheckCompleted") {
-            // Display final status, duration, and updates count
+            console.log("[popup.js] Received fullCheckCompleted from background", request);
+            if (overallStatusDiv) {
+                overallStatusDiv.textContent = `${request.status} (Finished at: ${new Date(request.checkedAt).toLocaleTimeString()})`;
+            }
+            isCurrentlyChecking = false;
+            updateButtonStates(isCurrentlyChecking);
+            // Update environment status based on completed check
+            if (request.deviceEnvironment && request.deviceEnvironment.toLowerCase().includes('mobile')) {
+                isPcEnvironment = false;
+            }
+            if (viewCustomHistoryButton && !isPcEnvironment) {
+                viewCustomHistoryButton.style.display = 'block';
+            } else if (viewCustomHistoryButton) {
+                viewCustomHistoryButton.style.display = 'none';
+            }
             updateDisplay(request.status, request.duration, request.newUpdatesCount);
             checkAndUpdateViewChaptersButtonVisibility(); // Re-check button visibility based on final result
         }
@@ -225,6 +248,13 @@ document.addEventListener('DOMContentLoaded', () => {
     openOptionsButton.addEventListener('click', () => {
       browser.runtime.openOptionsPage();
       // window.close(); // Don't close the popup tab
+    });
+  }
+
+  if (viewCustomHistoryButton) {
+    viewCustomHistoryButton.addEventListener('click', () => {
+      browser.tabs.create({ url: browser.runtime.getURL("custom_history.html") });
+      // No window.close() here as per user preference
     });
   }
 
@@ -314,6 +344,10 @@ document.addEventListener('DOMContentLoaded', () => {
           popupCheckAllButton.disabled = false;
         });
     });
+  }
+
+  function updateButtonStates(isChecking) {
+    // Implement button state updates based on isChecking
   }
 
   // Initial load
