@@ -420,3 +420,151 @@ small {
 #noUpdatesMessage.status-message {
     text-align:center;
 }
+
+/* Responsive Adjustments */
+@media (max-width: 768px) {
+    body {
+        padding: 10px;
+        font-size: 13px; /* Slightly smaller base font */
+    }
+
+    .container {
+        padding-right: 10px;
+        padding-left: 10px;
+    }
+
+    h1 { font-size: 1.7rem; }
+    h2 { font-size: 1.45rem; }
+    h3 { font-size: 1.25rem; }
+
+    .section {
+        padding: 1rem;
+        margin-bottom: 1rem;
+    }
+
+    button,
+    input[type="submit"],
+    input[type="button"],
+    .button-like-label {
+        padding: 0.4rem 0.8rem;
+        font-size: 0.9rem;
+    }
+
+    input[type="text"], 
+    input[type="url"], 
+    input[type="number"], 
+    select {
+        padding: 0.45rem 0.7rem;
+        font-size: 0.85rem;
+    }
+
+    /* For options.html specific layouts if needed */
+    #manhwaForm div label,
+    #manhwaForm div input,
+    #manhwaForm div select,
+    #manhwaForm fieldset {
+        width: 100%; /* Ensure form elements stack and use full width */
+        margin-bottom: 0.5rem;
+    }
+    #manhwaForm small {
+        margin-bottom: 0.5rem;
+    }
+    .actions {
+        display: flex;
+        flex-direction: column; /* Stack buttons in action groups */
+    }
+    .actions button,
+    .actions .button-like-label {
+        width: 100%;
+        margin-bottom: 0.5rem;
+    }
+    .actions button:last-child,
+    .actions .button-like-label:last-child {
+        margin-bottom: 0;
+    }
+
+    /* Popup specific adjustments */
+    .page-content-wrapper {
+        margin-top: 10px;
+        margin-bottom: 10px;
+        /* max-width will already be 100% effectively due to body padding */
+    }
+    .popup-actions button,
+    #popupStartFolderCheckButton {
+        max-width: 100%; /* Allow buttons to be full width */
+    }
+    #popupFolderSelectionContainer {
+        max-width: 100%;
+        max-height: 150px; /* Slightly reduce height on smaller screens */
+    }
+
+}
+
+@media (max-width: 480px) {
+    body {
+        padding: 5px;
+        font-size: 12px; /* Even smaller base font for phones */
+        min-width: auto; /* Remove min-width constraint */
+    }
+
+    .container {
+        padding-right: 5px;
+        padding-left: 5px;
+    }
+
+    h1 { font-size: 1.5rem; }
+    h2 { font-size: 1.3rem; }
+    h3 { font-size: 1.15rem; }
+
+    .section {
+        padding: 0.75rem;
+        border-radius: calc(var(--border-radius) - 2px); /* Slightly less rounding */
+    }
+
+    button,
+    input[type="submit"],
+    input[type="button"],
+    .button-like-label {
+        padding: 0.35rem 0.7rem;
+        font-size: 0.85rem;
+        border-radius: calc(var(--border-radius) - 2px);
+    }
+
+    input[type="text"], 
+    input[type="url"], 
+    input[type="number"], 
+    select {
+        padding: 0.4rem 0.6rem;
+        font-size: 0.8rem;
+        border-radius: calc(var(--border-radius) - 2px);
+    }
+
+    /* Specific to updates.html tables/lists if they become an issue */
+    .folder-group details summary {
+        padding: 0.4rem;
+    }
+    .update-item {
+        padding: 0.4rem;
+    }
+    .update-item p {
+        font-size: 0.9em; /* Adjust relative font size within items */
+        margin-bottom: 0.25rem;
+    }
+
+    #dataManagementSection .actions button,
+    #dataManagementSection .actions .button-like-label {
+         font-size: 0.8rem; /* Make data management buttons a bit smaller if too crowded */
+    }
+
+    /* Further refine popup styles for very small screens */
+    .page-content-wrapper h3 {
+        font-size: 1.4rem; /* Adjust title specifically if needed */
+    }
+    #popupFolderSelectionContainer {
+        padding: 0.75rem;
+    }
+    #popupFolderSelectionContainer label {
+        font-size: 0.95em;
+    }
+
+}

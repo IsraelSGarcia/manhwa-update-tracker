@@ -5,6 +5,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const lastCheckedAtDiv = document.getElementById('lastCheckedAt');
     const lastCheckDurationDiv = document.getElementById('lastCheckDuration');
     const updatesFoundCountDiv = document.getElementById('updatesFoundCount');
+    const environmentInfoDiv = document.getElementById('environmentInfo');
 
     // Function to create HTML for a single manhwa item
     function createManhwaItemHtml(manhwa) {
@@ -81,6 +82,18 @@ document.addEventListener('DOMContentLoaded', () => {
         if (lastCheckedAtDiv) lastCheckedAtDiv.textContent = stats.checkedAt ? new Date(stats.checkedAt).toLocaleString() : "N/A";
         if (lastCheckDurationDiv) lastCheckDurationDiv.textContent = stats.duration ? `${stats.duration.toFixed(2)} seconds` : "N/A";
         if (updatesFoundCountDiv) updatesFoundCountDiv.textContent = stats.updatesFound !== undefined ? stats.updatesFound : "N/A";
+        
+        if (environmentInfoDiv) {
+            if (stats.deviceEnvironment && stats.historySourceUsedGlobal) {
+                environmentInfoDiv.textContent = `Environment: ${stats.deviceEnvironment}. History Source: ${stats.historySourceUsedGlobal}.`;
+                environmentInfoDiv.style.display = 'block';
+            } else {
+                environmentInfoDiv.textContent = 'Environment info not available.';
+                environmentInfoDiv.style.display = 'block';
+            }
+        } else {
+            console.warn("environmentInfoDiv not found in updates.html");
+        }
     }
 
     browser.storage.local.get(['groupedCheckResults', 'lastCheckStats']).then(data => {
@@ -109,7 +122,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 status: request.status,
                 checkedAt: request.checkedAt || new Date().toISOString(), 
                 duration: request.duration,
-                updatesFound: request.newUpdatesCount
+                updatesFound: request.newUpdatesCount,
+                deviceEnvironment: request.deviceEnvironment,
+                historySourceUsedGlobal: request.historySourceUsedGlobal
             });
 
         } else if (request.command === "updateCheckStatus" && request.source === "background") {

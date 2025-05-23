@@ -247,7 +247,26 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         try {
-            const jsonData = JSON.stringify(manhwaList, null, 2);
+            // Explicitly map to ensure all desired fields are present and well-structured for export
+            const exportableList = manhwaList.map(item => ({
+                id: item.id || Date.now().toString(), // Ensure ID exists
+                title: item.title || "Untitled",
+                url: item.url || "",
+                lastReadChapter: item.lastReadChapter !== undefined ? item.lastReadChapter : 0,
+                // Ensure siteConfig and its nested properties are included with defaults
+                siteConfig: {
+                    latestChapterSelector: item.siteConfig && item.siteConfig.latestChapterSelector ? item.siteConfig.latestChapterSelector : 'li.wp-manga-chapter a', // Provide a common default
+                    userProgress: {
+                        type: item.siteConfig && item.siteConfig.userProgress && item.siteConfig.userProgress.type ? item.siteConfig.userProgress.type : 'none',
+                        key: item.siteConfig && item.siteConfig.userProgress ? item.siteConfig.userProgress.key : undefined
+                    }
+                },
+                bookmarkFolderName: item.bookmarkFolderName || null,
+                bookmarkFolderId: item.bookmarkFolderId || null,
+                // Any other fields that might be part of the 'item' structure could be added here
+            }));
+
+            const jsonData = JSON.stringify(exportableList, null, 2);
             const blob = new Blob([jsonData], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -283,18 +302,36 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const importedList = JSON.parse(e.target.result);
                 if (!Array.isArray(importedList)) {
-                    throw new Error('Imported data is not a valid list.');
+                    throw new Error('Imported data is not a valid list (must be an array).');
                 }
-                // Basic validation of items (can be more thorough)
-                const isValid = importedList.every(item => 
-                    item && typeof item.id === 'string' && 
-                    typeof item.title === 'string' && 
-                    typeof item.url === 'string' &&
-                    typeof item.lastReadChapter === 'number' &&
-                    item.siteConfig && typeof item.siteConfig.latestChapterSelector === 'string'
-                );
+                // Enhanced validation for each item
+                const isValid = importedList.every(item => {
+                    if (!item || typeof item !== 'object') return false;
+                    if (!item.id || typeof item.id !== 'string') return false;
+                    if (typeof item.title !== 'string') return false; // Allow empty title as per export default
+                    if (typeof item.url !== 'string') return false;   // Allow empty URL as per export default
+                    if (typeof item.lastReadChapter !== 'number') return false;
+
+                    if (!item.siteConfig || typeof item.siteConfig !== 'object') return false;
+                    if (typeof item.siteConfig.latestChapterSelector !== 'string') return false; // Allow empty as per export default
+                    
+                    if (!item.siteConfig.userProgress || typeof item.siteConfig.userProgress !== 'object') return false;
+                    if (typeof item.siteConfig.userProgress.type !== 'string') return false;
+                    // item.siteConfig.userProgress.key can be undefined or string, so no strict check needed unless type is 'localStorage'
+                    if (item.siteConfig.userProgress.type === 'localStorage' && typeof item.siteConfig.userProgress.key !== 'string') {
+                        // If type is localStorage, key should ideally be a string, but an empty/undefined one might be acceptable depending on strictness
+                        // For now, we'll be a bit lenient if it's just undefined but type is localStorage, as export makes it undefined if not set
+                    }
+
+                    // bookmarkFolderName and bookmarkFolderId can be string or null
+                    if (item.bookmarkFolderName !== null && typeof item.bookmarkFolderName !== 'string') return false;
+                    if (item.bookmarkFolderId !== null && typeof item.bookmarkFolderId !== 'string') return false;
+                    
+                    return true; 
+                });
+
                 if (!isValid) {
-                    throw new Error('Imported data contains invalid items or structure.');
+                    throw new Error('Imported data contains items with invalid structure or missing essential fields. Please ensure the file was exported from a compatible version of Manhwa Checker.');
                 }
                 await browser.storage.local.set({ manhwaList: importedList });
                 loadManhwaList();

@@ -197,16 +197,19 @@ document.addEventListener('DOMContentLoaded', () => {
   // Button actions
   if (popupCheckAllButton) {
     popupCheckAllButton.addEventListener('click', () => {
-      // Display some immediate feedback in the popup if desired, e.g., "Checking..."
-      // Though the popup will close quickly.
       setPopupMessage("Initiating quick check for all manhwa...");
+      popupCheckAllButton.disabled = true; // Disable button during check
+      popupCheckSpecificFoldersButton.disabled = true; // Also disable other check button
       browser.runtime.sendMessage({ command: "checkManhwa" }) // No folders = check all
         .then(() => {
-          window.close(); // Close popup after initiating check
+          // window.close(); // Don't close the popup page
+          // The page will remain open and status updated by background script messages
         })
         .catch(err => {
           console.error("Error sending checkManhwa (all) from popup:", err);
           setPopupMessage("Error starting quick check.", true);
+          popupCheckAllButton.disabled = false; // Re-enable on error
+          popupCheckSpecificFoldersButton.disabled = false;
         });
     });
   }
@@ -214,14 +217,14 @@ document.addEventListener('DOMContentLoaded', () => {
   if (openUpdatesPageButton) {
     openUpdatesPageButton.addEventListener('click', () => {
       browser.tabs.create({ url: browser.runtime.getURL('updates.html') });
-      window.close(); // Close popup
+      // window.close(); // Don't close the popup tab
     });
   }
 
   if (openOptionsButton) {
     openOptionsButton.addEventListener('click', () => {
       browser.runtime.openOptionsPage();
-      window.close(); // Close popup
+      // window.close(); // Don't close the popup tab
     });
   }
 
@@ -293,13 +296,23 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       setPopupMessage("Initiating check for selected folders...");
+      popupStartFolderCheckButton.disabled = true; // Disable this button
+      popupCheckSpecificFoldersButton.disabled = true; // Disable the other button too
+      popupCheckAllButton.disabled = true; // And this one
+
       browser.runtime.sendMessage({ command: "checkManhwa", folders: selectedFolders })
-        .then(() => { /* Popup will likely close or be updated by fullCheckCompleted */ })
+        .then(() => { 
+          // Page remains open. UI updates (like hiding folder selection and re-enabling buttons) 
+          // are handled by the 'fullCheckCompleted' message listener.
+        })
         .catch(err => {
           console.error("Error sending checkManhwa (specific folders) from popup:", err);
           setPopupMessage("Error starting check.", true);
+          // Re-enable buttons on error
+          popupStartFolderCheckButton.disabled = false;
+          popupCheckSpecificFoldersButton.disabled = false;
+          popupCheckAllButton.disabled = false;
         });
-      // Optionally disable buttons again here, but fullCheckCompleted should handle final state
     });
   }
 

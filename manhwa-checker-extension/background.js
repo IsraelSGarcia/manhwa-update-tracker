@@ -1,4 +1,6 @@
 const DEFAULT_MANHWA_LIST = [];
+// Determine environment once
+const IS_PC_ENVIRONMENT = typeof browser !== "undefined" && typeof browser.history !== "undefined" && typeof browser.history.search === 'function';
 
 async function getManhwaList() {
   try {
@@ -539,80 +541,169 @@ async function fetchChaptersViaMangaForFreeAjax(item) {
   }
 }
 
-async function getChapterFromHistory(seriesUrl, seriesTitle) {
-    if (typeof browser === "undefined" || typeof browser.history === "undefined") {
-        return null;
+// SHARED private helper function for chapter parsing from a list of history items
+function _parseChapterFromHistoryItems(historyItems, seriesUrl, debugPrefix = "HISTORY") {
+  let latestReadChapter = 0;
+  if (!historyItems || historyItems.length === 0) {
+    return latestReadChapter;
+  }
+
+  const chapterNumberRegex = /(?:chapter|ch\.?|episode|ep\.?|capitulo|cap\.?|ตอนที่|ตอน|chap|章|화|ตอนที่|ตอน)[\s\-\/_:]*(\d+(?:\.\d+)?)/i;
+  const urlChapterRegex = /[\/\-_](\d+(?:\.\d+)?)(?:[\/\-_#?].*)?$/i;
+
+  // Sort items if they have a timestamp; standard browser history items from search might not.
+  // Custom history items do have a .timestamp property.
+  const sortableItems = [...historyItems]; // Clone to avoid mutating original if it came from elsewhere
+  if (sortableItems[0] && typeof sortableItems[0].timestamp === 'number') {
+      sortableItems.sort((a,b) => b.timestamp - a.timestamp); 
+  }
+  // If no timestamps, process in the order received (browser.history.search often returns recent first anyway)
+
+  for (const item of sortableItems) { // item is from a history source
+    let chapterNumber = 0;
+    let parsedFrom = "";
+
+    // Bato.to/Mto.to specific logging for this item if relevant (only for standard history, custom history does its own item logging before this function)
+    if (debugPrefix === "HISTORY" && item.url && (item.url.includes('bato.to') || item.url.includes('mto.to'))) {
+        console.log(`[${debugPrefix} DEBUG BATO] Processing Bato/Mto history item: URL='${item.url}', Title='${item.title ? item.title.substring(0,100) : 'N/A'}'`);
     }
 
-    let highestChapterFromHistory = null;
-    try {
-        const urlObj = new URL(seriesUrl);
-        const baseDomain = urlObj.hostname;
-        
-        let searchText = seriesTitle || baseDomain;
+    // 1. Try parsing from title
+    if (item.title) {
+      const titleMatch = item.title.match(chapterNumberRegex);
+      if (titleMatch && titleMatch[1]) {
+        chapterNumber = parseFloat(titleMatch[1]);
+        parsedFrom = "title";
+      }
+    }
 
-        if (baseDomain.includes("bato.to")) {
-            searchText = seriesTitle ? seriesTitle.split(' ').slice(0, 3).join(' ') : baseDomain;
+    // 2. If not found in title, try parsing from URL
+    if (chapterNumber === 0 && item.url) {
+        const urlKeywordMatch = item.url.match(chapterNumberRegex);
+        if (urlKeywordMatch && urlKeywordMatch[1]) {
+            chapterNumber = parseFloat(urlKeywordMatch[1]);
+            parsedFrom = "URL with keyword";
         } else {
-            // Non-Bato.to sites
-        }
+            const urlGenericMatch = item.url.match(urlChapterRegex);
+            if (urlGenericMatch && urlGenericMatch[1]) {
+                const potentialChapter = parseFloat(urlGenericMatch[1]);
+                const batoSeriesIdPattern = /(?:bato\.to\/series|mto\.to\/title)\/(\d+)/i;
+                const historyItemBatoMatch = item.url.match(batoSeriesIdPattern);
 
-        const historyItems = await browser.history.search({
-            text: searchText, 
-            maxResults: 1000, 
-            startTime: 0 
-        });
-
-        const chapterRegex = /(?:chapter|ch|ep|episode|capitulo|cap|ตอนที่|ตอน)[\s\-\/_]*(\d+(\.\d+)?)/gi;
-        let potentialChapters = [];
-
-        for (const hItem of historyItems) {
-            const itemTitleLower = seriesTitle.toLowerCase();
-            const hItemTitleLower = (hItem.title || '').toLowerCase();
-
-            const seriesTitleSubstr = itemTitleLower.substring(0, Math.min(itemTitleLower.length, 10));
-            const domainMainPart = baseDomain.split('.')[0].toLowerCase();
-
-            if (!hItemTitleLower.includes(seriesTitleSubstr) && 
-                !hItemTitleLower.includes(domainMainPart)) {
-                continue;
-            }
-            
-            const textsToParse = [];
-            if (hItem.title) {
-                textsToParse.push(hItem.title);
-            }
-
-            if (hItem.url && !baseDomain.includes("bato.to")) {
-                textsToParse.push(hItem.url);
-            }
-            
-            if (textsToParse.length === 0) {
-                continue;
-            }
-
-            for (const currentText of textsToParse) {
-                chapterRegex.lastIndex = 0; 
-                let match;
-                while ((match = chapterRegex.exec(currentText)) !== null) {
-                    const chapterNum = parseFloat(match[1]);
-                    if (!isNaN(chapterNum)) {
-                        potentialChapters.push(chapterNum);
-                    }
+                if (historyItemBatoMatch && historyItemBatoMatch[1] === urlGenericMatch[1]) {
+                    console.log(`[${debugPrefix} DEBUG] Ignored generic URL match ${potentialChapter} for Bato.to URL ${item.url} as it matches a series ID pattern in the history item URL.`);
+                } else if (!seriesUrl.endsWith(urlGenericMatch[1]) && !seriesUrl.endsWith(urlGenericMatch[1] + '/')) {
+                    chapterNumber = potentialChapter;
+                    parsedFrom = "URL generic";
                 }
             }
         }
-
-        if (potentialChapters.length > 0) {
-            highestChapterFromHistory = Math.max(...potentialChapters);
-        } else {
-            // No chapters found in history
-        }
-
-    } catch (e) {
-        // Error searching history
     }
-    return highestChapterFromHistory;
+
+    if (chapterNumber > 0) {
+      console.log(`[${debugPrefix} DEBUG] Parsed chapter ${chapterNumber} from history item (${parsedFrom}): URL='${item.url}', Title='${item.title ? item.title.substring(0,50) : 'N/A'}'`);
+    }
+
+    if (!isNaN(chapterNumber) && chapterNumber > latestReadChapter) {
+      latestReadChapter = chapterNumber;
+    }
+  }
+  return latestReadChapter;
+}
+
+// Function to get chapter from standard browser history
+async function getChapterFromHistory(seriesUrl, seriesTitle) {
+  console.log(`[HISTORY DEBUG] getChapterFromHistory called for URL: ${seriesUrl}, Title: ${seriesTitle}`);
+
+  if (typeof browser === "undefined" || typeof browser.history === "undefined") {
+    console.warn("[HISTORY DEBUG] browser.history API is undefined. Cannot search history. Returning 0.");
+    return 0;
+  }
+
+  if (!seriesUrl) {
+    console.log("[HISTORY DEBUG] Exiting getChapterFromHistory: seriesUrl is null or empty.");
+    return 0;
+  }
+
+  let latestReadChapterInHistory = 0;
+  try {
+    // Step 1: Get history items from browser.history API
+    // const url = new URL(seriesUrl); // Not strictly needed if searchText is seriesUrl
+    const searchText = seriesUrl; 
+    console.log(`[HISTORY DEBUG] Searching browser history with searchText: '${searchText}' (using seriesUrl)`);
+    const historyItems = await browser.history.search({
+        text: searchText, 
+        maxResults: 50, 
+        startTime: 0 
+    });
+    console.log(`[HISTORY DEBUG] Found ${historyItems.length} history items from browser search for query '${searchText}'.`);
+
+    // Step 2: Process these items using the shared parser
+    latestReadChapterInHistory = _parseChapterFromHistoryItems(historyItems, seriesUrl, "HISTORY");
+
+  } catch (error) {
+    console.error(`[HISTORY DEBUG] Error accessing browser history or processing items for ${seriesUrl}: ${error.name}: ${error.message}`, error);
+  }
+  console.log(`[HISTORY DEBUG] Returning latestReadChapterInHistory: ${latestReadChapterInHistory} for ${seriesUrl}`);
+  return latestReadChapterInHistory;
+}
+
+// New function to get chapter from custom extension history
+async function getChapterFromExtensionHistory(seriesUrl, seriesTitle) {
+  console.log(`[CUSTOM HISTORY DEBUG] getChapterFromExtensionHistory called for URL: ${seriesUrl}, Title: ${seriesTitle}`);
+  if (!seriesUrl) {
+    console.log("[CUSTOM HISTORY DEBUG] Exiting getChapterFromExtensionHistory: seriesUrl is null or empty.");
+    return 0;
+  }
+
+  let latestReadChapterInCustomHistory = 0;
+  try {
+    const data = await browser.storage.local.get("manhwaExtensionHistory");
+    const fullCustomHistory = data.manhwaExtensionHistory || [];
+
+    if (fullCustomHistory.length === 0) {
+      console.log("[CUSTOM HISTORY DEBUG] manhwaExtensionHistory is empty. No items to process.");
+      return 0;
+    }
+    console.log(`[CUSTOM HISTORY DEBUG] Full manhwaExtensionHistory contains ${fullCustomHistory.length} items. Filtering for series: ${seriesUrl}...`);
+
+    let relevantHistoryItemsForSeries = [];
+    const seriesHostname = new URL(seriesUrl).hostname;
+
+    if (seriesHostname.includes("bato.to") || seriesHostname.includes("mto.to")) {
+        console.log(`[CUSTOM HISTORY DEBUG] Bato.to/Mto.to series. Filtering by hostname: ${seriesHostname} for series starting with ${seriesUrl}`);
+        relevantHistoryItemsForSeries = fullCustomHistory.filter(hItem => {
+            try {
+                // For Bato/Mto, we check hostname and then the parsing logic inside _parseChapterFromHistoryItems
+                // will attempt to link based on title or chapter ID in URL, since chapter URLs aren't nested.
+                // The seriesUrl is still passed to _parseChapterFromHistoryItems for context (e.g. series ID check).
+                return hItem.url && new URL(hItem.url).hostname === seriesHostname;
+            } catch (e) {
+                console.warn(`[CUSTOM HISTORY DEBUG] Error during Bato/Mto URL check in filter (hItem.url: ${hItem.url}):`, e.message);
+                return false;
+            }
+        });
+    } else {
+        console.log(`[CUSTOM HISTORY DEBUG] Standard site. Filtering by seriesUrl prefix: ${seriesUrl}`);
+        relevantHistoryItemsForSeries = fullCustomHistory.filter(hItem => {
+            try {
+                return hItem.url && hItem.url.startsWith(seriesUrl);
+            } catch (e) {
+                console.warn(`[CUSTOM HISTORY DEBUG] Error during standard URL check in filter (seriesUrl: ${seriesUrl}, hItem.url: ${hItem.url}):`, e.message);
+                return false;
+            }
+        });
+    }
+    
+    console.log(`[CUSTOM HISTORY DEBUG] Found ${relevantHistoryItemsForSeries.length} history items for ${seriesUrl} after site-specific filtering.`);
+
+    latestReadChapterInCustomHistory = _parseChapterFromHistoryItems(relevantHistoryItemsForSeries, seriesUrl, "CUSTOM HISTORY");
+    
+  } catch (error) {
+    console.error("[CUSTOM HISTORY DEBUG] Error accessing or processing manhwaExtensionHistory:", error);
+  }
+  console.log(`[CUSTOM HISTORY DEBUG] Returning latestReadChapterInCustomHistory: ${latestReadChapterInCustomHistory} for ${seriesUrl}`);
+  return latestReadChapterInCustomHistory;
 }
 
 async function checkAllManhwa(options = {}) {
@@ -624,6 +715,18 @@ async function checkAllManhwa(options = {}) {
   let newChapterDetails = []; 
   let newChaptersByFolder = {};
   let noNewChaptersByFolder = {};
+  
+  // Determine global history source based on environment
+  let globalHistorySource;
+  let deviceEnvironmentString;
+  if (IS_PC_ENVIRONMENT) {
+    globalHistorySource = "Standard Browser History";
+    deviceEnvironmentString = "PC (using Standard History)";
+  } else {
+    globalHistorySource = "Custom Extension History (Mobile/Fallback)";
+    deviceEnvironmentString = "Mobile/Fallback (using Custom History)";
+  }
+  console.log(`[BACKGROUND] Device Environment: ${deviceEnvironmentString}`);
 
   try {
     if (browser && browser.runtime) {
@@ -702,15 +805,33 @@ async function checkAllManhwa(options = {}) {
       let latestChapterOnSite = null;
       let htmlContent = null;
       let effectiveLastReadChapter = item.lastReadChapter || 0;
+      let chapterFromHistory = 0; 
+      let historySourceAttempted = globalHistorySource; // Use the globally determined source
 
       try {
-        const chapterFromHistory = await getChapterFromHistory(item.url, item.title);
-        if (chapterFromHistory !== null && chapterFromHistory > effectiveLastReadChapter) {
-          console.log(`[BACKGROUND] Using chapter ${chapterFromHistory} from history for ${item.title} (was ${effectiveLastReadChapter})`);
+        if (IS_PC_ENVIRONMENT) {
+          // Always use Standard Browser History on PC
+          console.log(`[BACKGROUND] Using ${historySourceAttempted} for ${item.title}`);
+          chapterFromHistory = await getChapterFromHistory(item.url, item.title);
+        } else {
+          // Always use Custom Extension History on Mobile/Fallback
+          console.log(`[BACKGROUND] Using ${historySourceAttempted} for ${item.title}`);
+          chapterFromHistory = await getChapterFromExtensionHistory(item.url, item.title);
+        }
+
+        if (chapterFromHistory > 0) {
+            console.log(`[BACKGROUND] Chapter ${chapterFromHistory} found via ${historySourceAttempted} for ${item.title}.`);
+        } else {
+            console.log(`[BACKGROUND] No chapter found via ${historySourceAttempted} for ${item.title}.`);
+        }
+        
+        if (chapterFromHistory > effectiveLastReadChapter) {
+          console.log(`[BACKGROUND] Updating last read for ${item.title} from history (${historySourceAttempted}): ${chapterFromHistory} (was ${effectiveLastReadChapter})`);
           effectiveLastReadChapter = chapterFromHistory;
         }
       } catch (e) {
-        console.warn(`[BACKGROUND] Error fetching chapter from history for ${item.title}: ${e.message}`);
+        console.warn(`[BACKGROUND] Error during history fetching for ${item.title} (attempted: ${historySourceAttempted}): ${e.message}.`);
+        historySourceAttempted += " (Error)"; 
       }
 
       let directParseResult = null;
@@ -758,9 +879,10 @@ async function checkAllManhwa(options = {}) {
         id: item.id,
         title: item.title,
         url: item.url,
-        latestChapterOnSite: latestChapterOnSite, // Can be null
+        latestChapterOnSite: latestChapterOnSite, 
         lastReadChapter: effectiveLastReadChapter,
-        bookmarkFolderName: item.bookmarkFolderName // Original folder name
+        bookmarkFolderName: item.bookmarkFolderName, 
+        historySourceUsed: historySourceAttempted // Add the history source information
       };
 
       if (latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter) {
@@ -799,18 +921,18 @@ async function checkAllManhwa(options = {}) {
     newUpdatesFoundOverall = newChapterDetails.length; // Update count based on the flat list
 
     if (newUpdatesFoundOverall > 0) {
-      if (browser && browser.action) {
-        browser.action.setBadgeText({ text: newUpdatesFoundOverall.toString() });
-        browser.action.setBadgeBackgroundColor({ color: '#28a745' }); // Green for success
+      if (browser && browser.browserAction) {
+        browser.browserAction.setBadgeText({ text: newUpdatesFoundOverall.toString() });
+        browser.browserAction.setBadgeBackgroundColor({ color: '#28a745' }); // Green for success
       } else {
-        console.warn("[BACKGROUND] browser.action API not available to set badge for updates.");
+        console.warn("[BACKGROUND] browser.browserAction API not available to set badge for updates.");
       }
       overallCheckStatus = `Check complete. ${newUpdatesFoundOverall} new chapter(s) found.`;
     } else {
-      if (browser && browser.action) {
-        browser.action.setBadgeText({ text: '' }); // Clear badge if no updates
+      if (browser && browser.browserAction) {
+        browser.browserAction.setBadgeText({ text: '' }); // Clear badge if no updates
       } else {
-        console.warn("[BACKGROUND] browser.action API not available to clear badge.");
+        console.warn("[BACKGROUND] browser.browserAction API not available to clear badge.");
       }
       overallCheckStatus = "Check complete. No new chapters found.";
     }
@@ -819,11 +941,11 @@ async function checkAllManhwa(options = {}) {
   } catch (error) {
     console.error("[BACKGROUND] Error in checkAllManhwa:", error);
     overallCheckStatus = "Error during check. See browser console.";
-    if (browser && browser.action) {
-      browser.action.setBadgeText({ text: 'ERR' });
-      browser.action.setBadgeBackgroundColor({ color: '#dc3545' }); // Red for error
+    if (browser && browser.browserAction) {
+      browser.browserAction.setBadgeText({ text: 'ERR' });
+      browser.browserAction.setBadgeBackgroundColor({ color: '#dc3545' }); // Red for error
     } else {
-      console.warn("[BACKGROUND] browser.action API not available to set badge for error.");
+      console.warn("[BACKGROUND] browser.browserAction API not available to set badge for error.");
     }
   } finally {
     const endTime = performance.now();
@@ -832,13 +954,24 @@ async function checkAllManhwa(options = {}) {
     
     const finalStatusMessage = overallCheckStatus; // Use the status determined earlier
 
+    // Clear the custom extension history after the check is complete
+    try {
+      await browser.storage.local.remove("manhwaExtensionHistory");
+      console.log("[BACKGROUND] Cleared manhwaExtensionHistory.");
+    } catch (e) {
+      console.error("[BACKGROUND] Error clearing manhwaExtensionHistory:", e);
+    }
+
     await browser.storage.local.set({ 
         lastCheckStats: { 
             duration: durationSeconds, 
             checkedAt: new Date().toISOString(),
             updatesFound: newUpdatesFoundOverall,
             status: finalStatusMessage,
-            foldersChecked: foldersToCheck // Store which folders were checked
+            foldersChecked: foldersToCheck, // Store which folders were checked
+            // Add global device/history info to lastCheckStats
+            deviceEnvironment: deviceEnvironmentString,
+            historySourceUsedGlobal: globalHistorySource 
         },
         newChapterUpdates: newChapterDetails, 
         groupedCheckResults: { 
@@ -901,4 +1034,42 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true; // Indicates that sendResponse will be called asynchronously.
   }
   // return true; // Keep this commented unless other async handlers are added.
+}); 
+
+// Listen for tab updates to build a custom history
+browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'complete' && tab.url && (tab.url.startsWith('http://') || tab.url.startsWith('https://'))) {
+    try {
+      // No longer check against manhwaList before logging. Log all completed http/https navigations.
+      let data = await browser.storage.local.get("manhwaExtensionHistory");
+      let history = data.manhwaExtensionHistory || [];
+
+      // Optional: Prevent logging exact same URL consecutively if desired
+      if (history.length > 0 && history[history.length - 1].url === tab.url) {
+        // console.log(`[CUSTOM HISTORY] URL ${tab.url} is same as last logged. Skipping.`);
+        return;
+      }
+
+      history.push({ url: tab.url, title: tab.title, timestamp: Date.now() });
+      
+      // Limit history size to prevent excessive storage use
+      if (history.length > 200) { // Keep the last 200 relevant history items
+        history = history.slice(history.length - 200);
+      }
+
+      await browser.storage.local.set({ manhwaExtensionHistory: history });
+      // Consider making this log less verbose or conditional as it will log for every page.
+      // console.log(`[CUSTOM HISTORY] Logged visit to ${tab.url}. History size: ${history.length}`);
+      
+    } catch (error) {
+      console.error("[CUSTOM HISTORY] Error in tabs.onUpdated listener:", error);
+    }
+  }
+});
+
+// Listen for clicks on the browser action icon
+browser.browserAction.onClicked.addListener((tab) => {
+  browser.tabs.create({
+    url: browser.runtime.getURL("popup.html")
+  });
 }); 
