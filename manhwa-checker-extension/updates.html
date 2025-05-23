@@ -2,27 +2,34 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <title>New Chapter Updates</title>
+  <title>Manhwa Check Results</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="updates.css">
 </head>
 <body>
   <div class="container">
     <div class="page-header">
-      <h1>New Chapter Updates</h1>
+      <h1>Manhwa Check Results</h1>
       <div class="actions">
-        <button id="refreshUpdatesButton">Refresh List</button>
-        <button id="clearUpdatesButton" class="btn-danger">Clear This Updates List</button>
+        <button id="refreshChecksButton">Refresh Status</button>
       </div>
     </div>
-    <div id="updatesStatus" class="status-message info hidden" style="text-align: center; margin-bottom: 1rem;"></div>
-    <div id="updatesListContainer">
-      <!-- Updates will be populated here by updates.js -->
+    <div id="overallCheckStatus" class="status-message info" style="text-align: center; margin-bottom: 1rem;">Loading status...</div>
+
+    <h2>New Chapters</h2>
+    <div id="newChaptersContainer" class="results-container">
+      <!-- New chapters will be populated here -->
     </div>
-    <div id="noUpdatesMessage" class="status-message info hidden" style="text-align: center;">
-      <p>No new chapter updates found since the last check, or the list has been cleared.</p>
-      <p>You can run a new check from the extension popup.</p>
+
+    <h2>No New Chapters</h2>
+    <div id="noNewChaptersContainer" class="results-container">
+      <!-- Manhwa with no new chapters will be populated here -->
     </div>
+
+    <div id="noManhwaTrackedMessage" class="status-message info hidden" style="text-align: center;">
+      <p>No manhwa series are currently being tracked. Add some via the extension options.</p>
+    </div>
+
   </div>
   <script src="updates.js"></script>
 </body>

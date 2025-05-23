@@ -29,6 +29,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const cancelBookmarkFolderImportButton = document.getElementById('cancelBookmarkFolderImportButton');
     const bookmarkImportStatus = document.getElementById('bookmarkImportStatus');
 
+    const wordpressMangaDomains = [
+      'webtoonscan.com',
+      'manhuascan.com',
+      'manhwas.com',
+      'asurascans.com',
+      'reaperscans.com',
+      'flamescans.org',
+      'luminousscans.com',
+      'aquamanga.com',
+      'mangatx.com',
+      'manhuafast.com',
+      'isekaiscan.com',
+      'topmanhua.com',
+      'zinmanga.com',
+      'mangakakalot.com', // Note: Mangakakalot structure varies, selector might not always work
+      'toonily.com'
+    ];
+    const defaultWordPressSelector = 'li.wp-manga-chapter a, div.eph-num a, .chapter-list li a, .list-chapter li a, .version-chap li a';
+
     let editingManhwaId = null;
 
     manhwaForm.addEventListener('submit', handleFormSubmit);
@@ -84,12 +103,21 @@ document.addEventListener('DOMContentLoaded', () => {
         const title = titleField.value.trim();
         const url = urlField.value.trim();
         const lastReadChapter = parseFloat(lastReadChapterField.value) || 0;
-        const latestChapterSelector = latestChapterSelectorField.value.trim();
+        
+        // Logic to auto-fill selector for certain new entries if adding a new manhwa and selector is empty
+        if (!editingManhwaId && latestChapterSelectorField.value.trim() === '') {
+          const currentUrl = url.toLowerCase(); // Use the already trimmed and fetched url
+          if (wordpressMangaDomains.some(domain => currentUrl.includes(domain))) {
+            latestChapterSelectorField.value = defaultWordPressSelector;
+          }
+        }
+        
+        const latestChapterSelector = latestChapterSelectorField.value.trim(); // Read after potential auto-fill
         const userProgressType = userProgressTypeField.value;
         const userProgressKey = userProgressKeyField.value.trim();
 
         if (!title || !url || !latestChapterSelector) {
-            alert('Please fill in Title, URL, and Latest Chapter Selector.');
+            alert('Please fill in Title, URL, and Latest Chapter Selector. A default selector may be applied for some sites if the field is left empty and the URL matches a known pattern.');
             return;
         }
 

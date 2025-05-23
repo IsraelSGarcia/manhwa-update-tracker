@@ -2,18 +2,53 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="style.css">
   <title>Manhwa Checker</title>
+  <style>
+    /* Basic popup-specific styling - can be moved to a popup.css if it grows */
+    body.popup-body {
+        min-width: 300px; /* Adjust as needed */
+        padding: 10px;
+        background-color: var(--light-bg); /* Use Frutiger Aero background */
+    }
+    .popup-body h3 {
+        margin-top: 0;
+        margin-bottom: 10px;
+        text-align: center;
+    }
+    #checkManhwaButton {
+        width: 100%;
+        margin-bottom: 8px;
+    }
+    #status {
+        text-align: center;
+        padding: 8px;
+        border-radius: var(--border-radius);
+        background-color: var(--aero-glass-bg);
+        border: 1px solid var(--aero-glass-border);
+        margin-bottom: 8px;
+        min-height: 20px; /* Ensure space even when empty */
+        font-size: 0.9em;
+    }
+    #viewNewChaptersButton {
+        width: 100%;
+    }
+    .popup-footer {
+        margin-top: 15px;
+        padding-top: 10px;
+        border-top: 1px solid var(--aero-glass-border);
+        text-align: right;
+    }
+  </style>
 </head>
-<body>
+<body class="popup-body">
   <h3>Manhwa Checker</h3>
   <button id="checkManhwaButton">Check Manhwa</button>
   <div id="status">Loading...</div>
-  <button id="viewNewChaptersButton" style="display:none; margin-top: 8px; background-color: #28a745;">View New Chapters</button>
+  <div id="lastCheckInfo" style="text-align: center; font-size: 0.8em; margin-bottom: 8px; min-height: 1em;"></div>
+  <button id="viewNewChaptersButton" class="btn-success" style="display:none;">View New Chapters</button>
 
-  <hr style="margin-top: 15px; margin-bottom: 10px;">
-
-  <div style="margin-top: 15px; text-align: right;">
+  <div class="popup-footer">
       <a href="#" id="openOptionsPage">Options</a>
   </div>
 

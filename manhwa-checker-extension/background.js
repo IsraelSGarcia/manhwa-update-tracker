@@ -208,62 +208,103 @@ async function parseLatestChapterFromSite(htmlContent, item) {
     if (apiChapter !== null) {
         return apiChapter; 
     }
+    // If API fails, don't fall back to generic HTML parsing for OmegaScans for now
     return null; 
   }
 
-  // For sites that need tab-based parsing, htmlContent will be null if called from checkAllManhwa directly
-  // This function will now primarily be the fallback if tab-based parsing isn't used OR if it fails and somehow htmlContent is passed.
   if (!htmlContent) { 
-    // This condition is less relevant if tab-parsing sites skip calling this with HTML.
     console.log(`[DEBUG] parseLatestChapterFromSite: htmlContent is null for ${item.url}. This is expected if it's a tab-parse site and called directly by checkAllManhwa initially.`);
     return null;
   }
 
   const { latestChapterSelector } = item.siteConfig;
-  const chapterNumberRegex = /(\d+(\.\d+)?)/; // General regex for chapter numbers
+  const generalChapterNumberRegex = /(\d+(\.\d+)?)/; // General regex for chapter numbers
+  const keywordChapterRegex = /(?:chapter|ch\.?|episode|ep\.?|capitulo|cap\.?|ตอนที่|ตอน)[\s\-\/_]*(\d+(?:\.\d+)?)/i; // More specific
 
+  // Priority path for Madara-like themes (e.g., webtoonscan)
+  if (latestChapterSelector && latestChapterSelector.includes('li.wp-manga-chapter a')) {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(htmlContent, "text/html");
+      const madaraChapterElements = doc.querySelectorAll('li.wp-manga-chapter a');
+      let highestChapterFromMadaraPath = -1;
+
+      if (madaraChapterElements.length > 0) {
+        madaraChapterElements.forEach(element => {
+          const textContent = element.textContent.trim();
+          let num = -1;
+          const keywordMatch = textContent.match(keywordChapterRegex);
+          if (keywordMatch && keywordMatch[1]) {
+            num = parseFloat(keywordMatch[1]);
+          } else {
+            // Fallback to general number match if specific keyword pattern not found in link text
+            const generalMatch = textContent.match(generalChapterNumberRegex);
+            if (generalMatch && generalMatch[1]) {
+              num = parseFloat(generalMatch[1]);
+            }
+          }
+
+          if (!isNaN(num) && num > highestChapterFromMadaraPath) {
+            highestChapterFromMadaraPath = num;
+          }
+        });
+
+        if (highestChapterFromMadaraPath !== -1) {
+          console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, (Madara Priority Path) CSS selector found: ${highestChapterFromMadaraPath}.`);
+          return highestChapterFromMadaraPath;
+        }
+      }
+    } catch (e) {
+      console.error(`[DEBUG parseLatestChapterFromSite] For ${item.url}, (Madara Priority Path) error: ${e.message}`);
+    }
+  }
+
+  // Original broader selector logic (if Madara path failed or wasn't applicable)
   if (latestChapterSelector && latestChapterSelector.trim() !== "") {
     try {
       const parser = new DOMParser();
       const doc = parser.parseFromString(htmlContent, "text/html");
+      // Query all elements matching the full selector string
       const chapterElements = doc.querySelectorAll(latestChapterSelector); 
       
       let highestChapterFromSelector = -1;
+      let elementSourceForHighestChapter = ""; 
 
       if (chapterElements.length > 0) {
         chapterElements.forEach(element => {
             let num = -1;
             const textContent = element.textContent.trim();
-            const textMatch = textContent.match(chapterNumberRegex);
-            if (textMatch && textMatch[1]) {
-                num = parseFloat(textMatch[1]);
-            }
-
-            if (num === -1 && element.tagName === 'A' && element.hasAttribute('href')) {
-                const hrefContent = element.getAttribute('href');
-                const hrefMatch = hrefContent.match(chapterNumberRegex);
-                if (hrefMatch && hrefMatch[1]) {
-                    num = parseFloat(hrefMatch[1]);
+            // Try specific keyword match first within the broader selection's text
+            const keywordMatch = textContent.match(keywordChapterRegex);
+            if (keywordMatch && keywordMatch[1]) {
+                num = parseFloat(keywordMatch[1]);
+            } else {
+                // Fallback to general number match
+                const generalMatch = textContent.match(generalChapterNumberRegex);
+                if (generalMatch && generalMatch[1]) {
+                    num = parseFloat(generalMatch[1]);
                 }
             }
 
-            if (num > highestChapterFromSelector) {
+            if (!isNaN(num) && num > highestChapterFromSelector) {
                 highestChapterFromSelector = num;
+                elementSourceForHighestChapter = textContent; 
             }
         });
 
         if (highestChapterFromSelector !== -1) {
-            console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, CSS selector found (direct HTML): ${highestChapterFromSelector}`);
+            console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, (General Selector Path) CSS selector found: ${highestChapterFromSelector}. Extracted from text: "${elementSourceForHighestChapter.substring(0, 100)}"`);
             return highestChapterFromSelector; 
         }
       }
     } catch (e) {
-      console.error(`[DEBUG parseLatestChapterFromSite] For ${item.url}, CSS selector error (direct HTML): ${e.message}`);
+      console.error(`[DEBUG parseLatestChapterFromSite] For ${item.url}, (General Selector Path) CSS selector error: ${e.message}`);
     }
   }
 
-  // Generic parsing if selector fails or is not provided
-  console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, falling back to generic parsing (direct HTML).`);
+  // Fallback: Generic regex parsing on the whole body text if CSS selectors fail
+  // This is the original fallback logic using a broad regex on body text
+  console.log(`[DEBUG parseLatestChapterFromSite] For ${item.url}, falling back to generic body text regex parsing (direct HTML).`);
   try {
     const parser = new DOMParser();
     const doc = parser.parseFromString(htmlContent, "text/html");
@@ -406,141 +447,227 @@ async function getChapterFromHistory(seriesUrl, seriesTitle) {
 }
 
 async function checkAllManhwa() {
-  let manhwaList = await getManhwaList();
-  let updatesFound = 0;
-  let errorsEncountered = 0;
+  console.log("[BACKGROUND] checkAllManhwa triggered");
+  const startTime = performance.now(); // Record start time
+  let overallCheckStatus = "Processing...";
+  let newUpdatesFoundOverall = 0; // This will be newChapterDetails.length
+
+  // To store the flat list of manhwa with NEW chapters (for badge, current notifications)
   let newChapterDetails = []; 
 
+  // New: To store all manhwa, grouped by folder and new chapter status
+  let newChaptersByFolder = {};
+  let noNewChaptersByFolder = {};
+
   try {
-    await browser.storage.local.set({ newChapterUpdates: [] });
-  } catch (e) {
-    console.error("[DEBUG checkAllManhwa] Error clearing newChapterUpdates:", e.message);
-  }
+    if (browser && browser.runtime) {
+        browser.runtime.sendMessage({ command: "updateCheckStatus", status: "Starting checks...", source: "background" });
+    }
+    const manhwaList = await getManhwaList();
+    if (!manhwaList || manhwaList.length === 0) {
+      overallCheckStatus = "No manhwa series being tracked.";
+      if (browser && browser.runtime) {
+        browser.runtime.sendMessage({ command: "updateCheckStatus", status: overallCheckStatus, source: "background" });
+      }
+      await browser.storage.local.set({ newChapterUpdates: [], lastCheckStats: { duration: (performance.now() - startTime) / 1000, checkedAt: new Date().toISOString(), updatesFound: 0 } });
+      if (browser && browser.runtime) {
+        browser.runtime.sendMessage({ 
+          command: "fullCheckCompleted", 
+          status: overallCheckStatus, 
+          duration: (performance.now() - startTime) / 1000,
+          newUpdatesCount: 0
+        });
+      }
+      return;
+    }
 
-  for (let i = 0; i < manhwaList.length; i++) {
-    const item = manhwaList[i];
-    console.log(`[DEBUG checkAllManhwa] Processing item: ${item.title} (${item.url})`);
-    let latestChapterOnSite = null;
+    let checkedCount = 0;
+    const totalCount = manhwaList.length;
 
-    try {
+    for (const item of manhwaList) {
+      checkedCount++;
+      const progressMessage = `Checking ${item.title} (${checkedCount}/${totalCount})...`;
+      console.log(`[BACKGROUND] ${progressMessage}`);
+      if (browser && browser.runtime) {
+        browser.runtime.sendMessage({ command: "updateCheckStatus", status: progressMessage, source: "background" });
+      }
+
+      let latestChapterOnSite = null;
+      let htmlContent = null;
+      let effectiveLastReadChapter = item.lastReadChapter || 0;
+
+      try {
         const chapterFromHistory = await getChapterFromHistory(item.url, item.title);
-        if (chapterFromHistory !== null && chapterFromHistory > item.lastReadChapter) {
-            manhwaList[i].lastReadChapter = chapterFromHistory; 
+        if (chapterFromHistory !== null && chapterFromHistory > effectiveLastReadChapter) {
+          console.log(`[BACKGROUND] Using chapter ${chapterFromHistory} from history for ${item.title} (was ${effectiveLastReadChapter})`);
+          effectiveLastReadChapter = chapterFromHistory;
         }
-    } catch (e) {
-        console.error(`[DEBUG checkAllManhwa] Error checking history for ${item.title}:`, e.message);
-    }
-    
-    let effectiveLastReadChapter = manhwaList[i].lastReadChapter; 
+      } catch (e) {
+        console.warn(`[BACKGROUND] Error fetching chapter from history for ${item.title}: ${e.message}`);
+      }
 
-    if (item.url.includes("omegascans.org")) {
-        console.log(`[DEBUG checkAllManhwa] Using OMEGASCANS API for ${item.title}`);
-        latestChapterOnSite = await parseLatestChapterFromOmegaScansAPI(item);
-    } else {
-        // Default to direct HTML fetch and parse first
-        console.log(`[DEBUG checkAllManhwa] Attempting direct HTML FETCH for ${item.title}`);
-        const htmlContent = await fetchHtml(item.url);
-        console.log(`[DEBUG checkAllManhwa] For ${item.title}, fetchHtml returned: ${htmlContent ? 'HTML_CONTENT_RECEIVED' : 'NULL'}`);
+      let directParseResult = null;
+      latestChapterOnSite = null; // Initialize latestChapterOnSite
+
+      if (item.url.includes("mangaforfree.com")) {
+        console.log(`[BACKGROUND] mangaforfree.com detected. Forcing tab-based parsing for ${item.url}.`);
+        // directParseResult remains null, htmlContent remains null, latestChapterOnSite remains null
+        // This will ensure it falls into tab-based parsing.
+      } else {
+        // For OmegaScans and all other sites, attempt direct fetch/parse first.
+        // OmegaScans has its API logic within parseLatestChapterFromSite.
+        if (!item.url.includes("omegascans.org")) { // Don't fetch HTML for omegascans if API is primary and parseLatestChapterFromSite handles it
+            htmlContent = await fetchHtml(item.url);
+        } // For omegascans, htmlContent might remain null if parseLatestChapterFromSite solely relies on API.
         
-        if (htmlContent) {
-            latestChapterOnSite = await parseLatestChapterFromSite(htmlContent, item);
-            console.log(`[DEBUG checkAllManhwa] Direct parse for ${item.title} resulted in: ${latestChapterOnSite}`);
+        directParseResult = await parseLatestChapterFromSite(htmlContent, item);
+        latestChapterOnSite = directParseResult;
+      }
+      
+      // Fallback to tab-based parsing if direct parse resulted in null/0 (or was skipped for mangaforfree)
+      if (latestChapterOnSite === null || latestChapterOnSite === 0) { 
+        console.log(`[BACKGROUND] Direct parse result for ${item.title} was ${latestChapterOnSite}. Attempting tab-based parsing.`);
+        const tabParseResult = await parseChapterInNewTab(item);
+        if (tabParseResult !== null) {
+          console.log(`[BACKGROUND] Tab-based parsing for ${item.title} found: ${tabParseResult}. Direct parse was: ${directParseResult}.`);
+          if (directParseResult === null || tabParseResult > directParseResult) {
+            latestChapterOnSite = tabParseResult;
+            console.log(`[BACKGROUND] Using tab result (${latestChapterOnSite}) for ${item.title}.`);
+          } else {
+            console.log(`[BACKGROUND] Tab result (${tabParseResult}) not better than or equal to direct (${directParseResult}). Sticking with direct for ${item.title}.`);
+          }
+        } else {
+          console.log(`[BACKGROUND] Tab-based parsing did not yield a chapter for ${item.title}. Sticking with direct parse result: ${directParseResult}`);
         }
+      }
 
-        // If direct fetch failed OR direct parse failed, try tab parsing as a fallback
-        if (!htmlContent || latestChapterOnSite === null) {
-            console.log(`[DEBUG checkAllManhwa] Direct fetch/parse failed or incomplete for ${item.title}. Falling back to TAB PARSING.`);
-            try {
-                latestChapterOnSite = await parseChapterInNewTab(item);
-                console.log(`[DEBUG checkAllManhwa] Tab parsing for ${item.title} (fallback) resulted in: ${latestChapterOnSite}`);
-            } catch (e) {
-                console.error(`[DEBUG checkAllManhwa] Error during fallback tab parsing for ${item.title}: ${e.message}`);
-                errorsEncountered++; // Increment error if fallback also fails critically
-            }
-        }
-    }
+      const folderName = item.bookmarkFolderName || "_NoFolder_";
+      const processedManhwaInfo = {
+        id: item.id,
+        title: item.title,
+        url: item.url,
+        latestChapterOnSite: latestChapterOnSite, // Can be null
+        lastReadChapter: effectiveLastReadChapter,
+        bookmarkFolderName: item.bookmarkFolderName // Original folder name
+      };
 
-    if (latestChapterOnSite !== null) {
-      if (latestChapterOnSite > effectiveLastReadChapter) {
-        updatesFound++;
+      if (latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter) {
+        console.log(`[BACKGROUND] New chapter found for ${item.title}: ${latestChapterOnSite} (last read: ${effectiveLastReadChapter})`);
+        // Add to flat list for existing features (badge, simple notifications)
         newChapterDetails.push({
           id: item.id,
           title: item.title,
           url: item.url,
-          lastReadChapter: effectiveLastReadChapter, 
           latestChapterOnSite: latestChapterOnSite,
+          lastReadChapter: effectiveLastReadChapter,
+          timestamp: new Date().toISOString(),
           bookmarkFolderId: item.bookmarkFolderId,
           bookmarkFolderName: item.bookmarkFolderName
         });
+
+        // Add to new grouped structure
+        if (!newChaptersByFolder[folderName]) {
+          newChaptersByFolder[folderName] = [];
+        }
+        newChaptersByFolder[folderName].push(processedManhwaInfo);
+      } else {
+        if (latestChapterOnSite === null) {
+          console.log(`[BACKGROUND] Could not determine latest chapter for ${item.title} after all attempts.`);
+        } else {
+          console.log(`[BACKGROUND] No new chapter for ${item.title}. Latest on site: ${latestChapterOnSite}, last read: ${effectiveLastReadChapter}`);
+        }
+        // Add to new grouped structure for items with no new chapters
+        if (!noNewChaptersByFolder[folderName]) {
+          noNewChaptersByFolder[folderName] = [];
+        }
+        noNewChaptersByFolder[folderName].push(processedManhwaInfo);
       }
+    }
+
+    newUpdatesFoundOverall = newChapterDetails.length; // Update count based on the flat list
+
+    if (newUpdatesFoundOverall > 0) {
+      if (browser && browser.action) {
+        browser.action.setBadgeText({ text: newUpdatesFoundOverall.toString() });
+        browser.action.setBadgeBackgroundColor({ color: '#28a745' }); // Green for success
+      } else {
+        console.warn("[BACKGROUND] browser.action API not available to set badge for updates.");
+      }
+      overallCheckStatus = `Check complete. ${newUpdatesFoundOverall} new chapter(s) found.`;
     } else {
-      console.warn(`[DEBUG checkAllManhwa] No latest chapter found on site for ${item.title}`);
-      // Not necessarily an error if parsing just couldn't find it, but good to note.
-      // errorsEncountered++; // Decide if this should be an error
+      if (browser && browser.action) {
+        browser.action.setBadgeText({ text: '' }); // Clear badge if no updates
+      } else {
+        console.warn("[BACKGROUND] browser.action API not available to clear badge.");
+      }
+      overallCheckStatus = "Check complete. No new chapters found.";
+    }
+    console.log(`[BACKGROUND] ${overallCheckStatus}`);
+
+  } catch (error) {
+    console.error("[BACKGROUND] Error in checkAllManhwa:", error);
+    overallCheckStatus = "Error during check. See browser console.";
+    if (browser && browser.action) {
+      browser.action.setBadgeText({ text: 'ERR' });
+      browser.action.setBadgeBackgroundColor({ color: '#dc3545' }); // Red for error
+    } else {
+      console.warn("[BACKGROUND] browser.action API not available to set badge for error.");
+    }
+  } finally {
+    const endTime = performance.now();
+    const durationSeconds = (endTime - startTime) / 1000;
+    console.log(`[BACKGROUND] checkAllManhwa finished in ${durationSeconds.toFixed(2)} seconds.`);
+    
+    await browser.storage.local.set({ 
+        lastCheckStats: { 
+            duration: durationSeconds, 
+            checkedAt: new Date().toISOString(),
+            updatesFound: newUpdatesFoundOverall,
+            status: overallCheckStatus
+        },
+        newChapterUpdates: newChapterDetails, // Keep this flat list for existing consumers
+        groupedCheckResults: { // New: Store the grouped results
+            newChaptersByFolder: newChaptersByFolder,
+            noNewChaptersByFolder: noNewChaptersByFolder
+        }
+    });
+
+    if (browser && browser.runtime) {
+        browser.runtime.sendMessage({
+          command: "fullCheckCompleted",
+          status: overallCheckStatus,
+          duration: durationSeconds,
+          newUpdatesCount: newUpdatesFoundOverall,
+          groupedResults: { // New: Send grouped results in message
+              newChaptersByFolder: newChaptersByFolder,
+              noNewChaptersByFolder: noNewChaptersByFolder
+          },
+          source: "background"
+        });
     }
   }
-
-  await saveManhwaList(manhwaList); 
-
-  let overallStatusMessage = "";
-  if (updatesFound > 0) {
-    try {
-      await browser.storage.local.set({ newChapterUpdates: newChapterDetails });
-      overallStatusMessage = `${updatesFound} series have new chapters!`;
-    } catch (e) {
-      overallStatusMessage = `Found ${updatesFound} updates, but error storing details.`;
-      errorsEncountered++; 
-    }
-  } else if (errorsEncountered > 0) {
-    overallStatusMessage = `Finished. No new chapters. ${errorsEncountered} error(s) during check.`;
-  } else {
-    overallStatusMessage = "No new chapters found for any series.";
-  }
-  
-  return { status: overallStatusMessage, updates: updatesFound, error: errorsEncountered > 0 };
 }
 
 browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.command === "closeSelf" && request.tabId) {
     console.log(`[DEBUG background] Received closeSelf command for tabId: ${request.tabId}`);
-    browser.tabs.remove(request.tabId).then(() => {
-      console.log(`[DEBUG background] Tab ${request.tabId} closed successfully.`);
-    }).catch(err => {
-      console.error(`[DEBUG background] Error closing tab ${request.tabId}:`, err.message);
-    });
-    return false; 
+    if (browser && browser.tabs) {
+        browser.tabs.remove(request.tabId).then(() => {
+          console.log(`[DEBUG background] Tab ${request.tabId} closed successfully.`);
+        }).catch(err => {
+          console.error(`[DEBUG background] Error closing tab ${request.tabId}:`, err.message);
+        });
+    } else {
+        console.warn("[BACKGROUND] browser.tabs API not available to close tab.");
+    }
+    return false; // Indicate that sendResponse will not be called asynchronously
+  } else if (request.command === "checkManhwa") {
+    console.log("[BACKGROUND] 'checkManhwa' command received. Initiating checkAllManhwa.");
+    checkAllManhwa(); // Fire and forget; checkAllManhwa handles its own messaging.
+    sendResponse({ status: "Check process initiated by background script." });
+    return false; // sendResponse was called synchronously.
   }
-
-  if (request.command === "checkManhwa") {
-    checkAllManhwa().then(responseDetails => {
-      sendResponse(responseDetails);
-    }).catch(error => {
-      console.error("[DEBUG checkAllManhwa] Uncaught error in checkManhwa chain:", error.message, error.stack);
-      sendResponse({ status: "Error: " + error.message, error: true, updates: 0 });
-    });
-    return true; 
-  }
-
-  // Listener for messages from content scripts or other parts of the extension
-  if (request.command === "closeSelf" && request.tabId) {
-    console.log(`[DEBUG background] Received closeSelf command for tabId: ${request.tabId}`);
-    browser.tabs.remove(request.tabId).then(() => {
-      console.log(`[DEBUG background] Tab ${request.tabId} closed successfully.`);
-    }).catch(err => {
-      console.error(`[DEBUG background] Error closing tab ${request.tabId}:`, err.message);
-    });
-    // No response needed for this command
-    return false; 
-  }
-  
-  // IMPORTANT: If you have other message handlers in your background script,
-  // you might need to merge this logic into your existing onMessage listener
-  // and ensure you return true/false appropriately for asynchronous responses
-  // for THOSE OTHER commands. For 'closeSelf', returning false or nothing is fine.
-
-  // Example: If you had another async command:
-  // if (request.command === "someOtherAsyncCommand") {
-  //   doSomethingAsync().then(sendResponse);
-  //   return true; // Keep channel open
-  // }
+  // To keep the channel open for other asynchronous responses from other handlers (if any):
+  // return true; 
+  // But since both current handlers are sync or manage their own async comms, returning false or nothing is fine.
 }); 
