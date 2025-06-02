@@ -19,6 +19,60 @@ document.addEventListener('DOMContentLoaded', () => {
   let isCurrentlyChecking = false;
   let isPcEnvironment = true; // Assume PC by default, will be updated
 
+  // UI State Management Functions
+  function showInitialState() {
+    // Show main check buttons
+    if (popupCheckSpecificFoldersButton) {
+      popupCheckSpecificFoldersButton.style.display = 'block';
+      popupCheckSpecificFoldersButton.disabled = false;
+    }
+    if (popupCheckAllButton) {
+      popupCheckAllButton.style.display = 'block';
+      popupCheckAllButton.disabled = false;
+    }
+    // Hide folder selection elements
+    if (popupFolderSelectionContainer) {
+      popupFolderSelectionContainer.classList.add('hidden');
+    }
+    if (popupStartFolderCheckButton) {
+      popupStartFolderCheckButton.classList.add('hidden');
+      popupStartFolderCheckButton.disabled = false;
+    }
+    isCurrentlyChecking = false;
+  }
+
+  function showFolderSelectionState() {
+    // Hide main check buttons
+    if (popupCheckSpecificFoldersButton) {
+      popupCheckSpecificFoldersButton.style.display = 'none';
+    }
+    if (popupCheckAllButton) {
+      popupCheckAllButton.style.display = 'none';
+    }
+    // Show folder selection elements
+    if (popupFolderSelectionContainer) {
+      popupFolderSelectionContainer.classList.remove('hidden');
+    }
+    if (popupStartFolderCheckButton) {
+      popupStartFolderCheckButton.classList.remove('hidden');
+      popupStartFolderCheckButton.disabled = false;
+    }
+  }
+
+  function showCheckingState() {
+    // Disable all check buttons
+    if (popupCheckSpecificFoldersButton) {
+      popupCheckSpecificFoldersButton.disabled = true;
+    }
+    if (popupCheckAllButton) {
+      popupCheckAllButton.disabled = true;
+    }
+    if (popupStartFolderCheckButton) {
+      popupStartFolderCheckButton.disabled = true;
+    }
+    isCurrentlyChecking = true;
+  }
+
   // Initial status
   if (statusMessage) statusMessage.textContent = 'Ready. Click button to check.';
 
@@ -48,15 +102,25 @@ document.addEventListener('DOMContentLoaded', () => {
     browser.storage.local.get('lastCheckStats').then(data => {
       if (data.lastCheckStats) {
         const stats = data.lastCheckStats;
+        console.log("[popup.js loadLastCheckStats] Received stats:", stats); // DEBUG
         let statusText = `${stats.status || 'Status not available.'} (Last checked: ${stats.checkedAt ? new Date(stats.checkedAt).toLocaleTimeString() : 'N/A'})`;
         if (overallStatusDiv) overallStatusDiv.textContent = statusText;
         
         // Determine environment from last check stats for button visibility
+        isPcEnvironment = true; // Reset to default PC
         if (stats.deviceEnvironment && stats.deviceEnvironment.toLowerCase().includes('mobile')) {
           isPcEnvironment = false;
         }
-        if (viewCustomHistoryButton && !isPcEnvironment) {
-          viewCustomHistoryButton.style.display = 'block';
+        console.log("[popup.js loadLastCheckStats] deviceEnvironment:", stats.deviceEnvironment, "isPcEnvironment:", isPcEnvironment); // DEBUG
+
+        if (viewCustomHistoryButton) {
+            if (!isPcEnvironment) {
+                viewCustomHistoryButton.style.display = 'block';
+                console.log("[popup.js loadLastCheckStats] Showing viewCustomHistoryButton"); // DEBUG
+            } else {
+                viewCustomHistoryButton.style.display = 'none';
+                console.log("[popup.js loadLastCheckStats] Hiding viewCustomHistoryButton"); // DEBUG
+            }
         }
 
         updateDisplay(stats.status, stats.duration, stats.updatesFound);
@@ -155,13 +219,20 @@ document.addEventListener('DOMContentLoaded', () => {
             isCurrentlyChecking = false;
             updateButtonStates(isCurrentlyChecking);
             // Update environment status based on completed check
+            isPcEnvironment = true; // Reset to default PC
             if (request.deviceEnvironment && request.deviceEnvironment.toLowerCase().includes('mobile')) {
                 isPcEnvironment = false;
             }
-            if (viewCustomHistoryButton && !isPcEnvironment) {
-                viewCustomHistoryButton.style.display = 'block';
-            } else if (viewCustomHistoryButton) {
-                viewCustomHistoryButton.style.display = 'none';
+            console.log("[popup.js fullCheckCompleted] request.deviceEnvironment:", request.deviceEnvironment, "isPcEnvironment:", isPcEnvironment); // DEBUG
+            
+            if (viewCustomHistoryButton) {
+                if (!isPcEnvironment) {
+                    viewCustomHistoryButton.style.display = 'block';
+                    console.log("[popup.js fullCheckCompleted] Showing viewCustomHistoryButton"); // DEBUG
+                } else {
+                    viewCustomHistoryButton.style.display = 'none';
+                    console.log("[popup.js fullCheckCompleted] Hiding viewCustomHistoryButton"); // DEBUG
+                }
             }
             updateDisplay(request.status, request.duration, request.newUpdatesCount);
             checkAndUpdateViewChaptersButtonVisibility(); // Re-check button visibility based on final result
@@ -205,11 +276,8 @@ document.addEventListener('DOMContentLoaded', () => {
         updatesFound: request.newUpdatesCount
       });
       setPopupMessage(request.status || "Check complete.");
-      // Reset folder selection UI if it was open
-      popupFolderSelectionContainer.classList.add('hidden');
-      popupStartFolderCheckButton.classList.add('hidden');
-      popupCheckSpecificFoldersButton.disabled = false;
-      popupCheckAllButton.disabled = false;
+      // Reset to initial state after check completion
+      showInitialState();
     } else if (request.command === "updateCheckStatus" && request.source === "background"){
       // Potentially update a more generic status indicator if added to popup later
       // For now, the popup focuses on the summary from fullCheckCompleted
@@ -221,8 +289,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (popupCheckAllButton) {
     popupCheckAllButton.addEventListener('click', () => {
       setPopupMessage("Initiating quick check for all manhwa...");
-      popupCheckAllButton.disabled = true; // Disable button during check
-      popupCheckSpecificFoldersButton.disabled = true; // Also disable other check button
+      showCheckingState(); // Use state management function
       browser.runtime.sendMessage({ command: "checkManhwa" }) // No folders = check all
         .then(() => {
           // window.close(); // Don't close the popup page
@@ -231,8 +298,7 @@ document.addEventListener('DOMContentLoaded', () => {
         .catch(err => {
           console.error("Error sending checkManhwa (all) from popup:", err);
           setPopupMessage("Error starting quick check.", true);
-          popupCheckAllButton.disabled = false; // Re-enable on error
-          popupCheckSpecificFoldersButton.disabled = false;
+          showInitialState(); // Reset to initial state on error
         });
     });
   }
@@ -295,8 +361,7 @@ document.addEventListener('DOMContentLoaded', () => {
   if (popupCheckSpecificFoldersButton) {
     popupCheckSpecificFoldersButton.addEventListener('click', async () => {
       setPopupMessage("Loading folders...");
-      popupCheckSpecificFoldersButton.disabled = true;
-      popupCheckAllButton.disabled = true; // Disable other check button too
+      showCheckingState(); // Temporarily disable buttons while loading
       try {
         const [foldersResponse, storageData] = await Promise.all([
           browser.runtime.sendMessage({ command: "getBookmarkFolders" }),
@@ -305,12 +370,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const folders = (foldersResponse && foldersResponse.folders) ? foldersResponse.folders : [];
         const lastCheckedFolders = (storageData.lastCheckStats && storageData.lastCheckStats.foldersChecked) ? storageData.lastCheckStats.foldersChecked : [];
         populatePopupFolderSelection(folders, lastCheckedFolders);
+        showFolderSelectionState(); // Move to folder selection state
         setPopupMessage("Select folders and start check.");
       } catch (err) {
         console.error("Error fetching folders for popup:", err);
         setPopupMessage("Error loading folders.", true);
-        popupCheckSpecificFoldersButton.disabled = false; // Re-enable
-        popupCheckAllButton.disabled = false;
+        showInitialState(); // Reset to initial state on error
       }
     });
   }
@@ -326,9 +391,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return;
       }
       setPopupMessage("Initiating check for selected folders...");
-      popupStartFolderCheckButton.disabled = true; // Disable this button
-      popupCheckSpecificFoldersButton.disabled = true; // Disable the other button too
-      popupCheckAllButton.disabled = true; // And this one
+      showCheckingState(); // Use state management function
 
       browser.runtime.sendMessage({ command: "checkManhwa", folders: selectedFolders })
         .then(() => { 
@@ -338,20 +401,23 @@ document.addEventListener('DOMContentLoaded', () => {
         .catch(err => {
           console.error("Error sending checkManhwa (specific folders) from popup:", err);
           setPopupMessage("Error starting check.", true);
-          // Re-enable buttons on error
-          popupStartFolderCheckButton.disabled = false;
-          popupCheckSpecificFoldersButton.disabled = false;
-          popupCheckAllButton.disabled = false;
+          showInitialState(); // Reset to initial state on error
         });
     });
   }
 
   function updateButtonStates(isChecking) {
-    // Implement button state updates based on isChecking
+    // This function can now use the state management functions if needed
+    if (isChecking) {
+      showCheckingState();
+    } else {
+      showInitialState();
+    }
   }
 
   // Initial load
   loadLastCheckStats();
+  showInitialState(); // Ensure we start in the correct state
   // checkAndUpdateViewChaptersButtonVisibility(); // Called within loadLastCheckStats
 
 }); 
