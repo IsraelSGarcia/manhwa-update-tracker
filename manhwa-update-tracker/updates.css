@@ -1,1 +1,64 @@
-/* Page-specific styles for updates.html can be added here. */ 
+/* Page-specific styles for updates.html can be added here. */
+
+/* Real-time updates styling */
+#realtimeUpdatesContainer {
+    background-color: #f8f9fa;
+    border: 1px solid #dee2e6;
+    border-radius: 5px;
+    padding: 15px;
+    margin-bottom: 20px;
+}
+
+#realtimeUpdatesContainer h3 {
+    margin-top: 0;
+    color: #495057;
+}
+
+#realtimeUpdatesList {
+    list-style: none;
+    padding: 0;
+    max-height: 400px;
+    overflow-y: auto;
+}
+
+#realtimeUpdatesList li {
+    padding: 8px 12px;
+    margin-bottom: 5px;
+    border-radius: 3px;
+    border-left: 4px solid #6c757d;
+    background-color: white;
+    transition: all 0.3s ease;
+}
+
+#realtimeUpdatesList li.series-updated {
+    border-left-color: #28a745;
+    background-color: #d4edda;
+}
+
+#realtimeUpdatesList li.series-checked {
+    border-left-color: #17a2b8;
+    background-color: #d1ecf1;
+}
+
+.update-status {
+    font-weight: bold;
+    font-size: 0.9em;
+    margin-left: 10px;
+    padding: 2px 6px;
+    border-radius: 3px;
+}
+
+.series-updated .update-status {
+    background-color: #28a745;
+    color: white;
+}
+
+.series-checked .update-status {
+    background-color: #17a2b8;
+    color: white;
+}
+
+.checked-at {
+    color: #6c757d;
+    font-style: italic;
+} 

@@ -298,6 +298,89 @@ async function parseLatestChapterFromSite(htmlContent, item) {
   const generalChapterNumberRegex = /(\d+(\.\d+)?)/; // General regex for chapter numbers
   const keywordChapterRegex = /(?:chapter|ch\.?|episode|ep\.?|capitulo|cap\.?|ตอนที่|ตอน)[\s\-\/_]*(\d+(?:\.\d+)?)/i; // More specific
 
+  // TOONILY SPECIFIC LOGIC ATTEMPT
+  if (item.url.includes("toonily.me") || item.url.includes("toonily.com")) {
+    console.log(`[DEBUG parseLatestChapterFromSite] Toonily site detected: ${item.url}. Attempting Toonily-specific parsing.`);
+    
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(htmlContent, "text/html");
+      
+      // Remove all script and style tags to avoid JavaScript interference
+      const scripts = doc.querySelectorAll('script, style, noscript, head');
+      scripts.forEach(script => script.remove());
+      
+      let highestChapterFromToonily = -1;
+      
+      // Strategy 1: Look for chapter count in metadata (most reliable)
+      try {
+        const chapterCountElements = doc.querySelectorAll('p strong');
+        for (const element of chapterCountElements) {
+          if (element.textContent && element.textContent.includes('Chapters:')) {
+            const nextElement = element.nextElementSibling;
+            if (nextElement && nextElement.tagName === 'SPAN') {
+              const chapterCount = parseFloat(nextElement.textContent.trim());
+              if (!isNaN(chapterCount) && chapterCount > 0) {
+                highestChapterFromToonily = chapterCount;
+                console.log(`[DEBUG parseLatestChapterFromSite] Toonily Strategy 1 (chapter count): Found ${highestChapterFromToonily} chapters`);
+                break;
+              }
+            }
+          }
+        }
+      } catch (e) {
+        console.log(`[DEBUG parseLatestChapterFromSite] Toonily Strategy 1 error: ${e.message}`);
+      }
+      
+      // Strategy 2: Parse chapter list if Strategy 1 failed
+      if (highestChapterFromToonily === -1) {
+        const toonilySelectors = [
+          'ul.chapter-list li a',
+          '.chapter-list li a',
+          '.chapter-title',
+          'li[id^="c-"] a',
+          '.wp-manga-chapter a'
+        ];
+        
+        for (const selector of toonilySelectors) {
+          try {
+            const elements = doc.querySelectorAll(selector);
+            if (elements.length > 0) {
+              console.log(`[DEBUG parseLatestChapterFromSite] Toonily selector '${selector}' found ${elements.length} elements.`);
+              
+              elements.forEach(element => {
+                const text = (element.textContent || element.title || element.href || '').trim();
+                const chapterMatch = text.match(/chapter[^\d]*(\d+(\.\d+)?)/i);
+                if (chapterMatch && chapterMatch[1]) {
+                  const num = parseFloat(chapterMatch[1]);
+                  if (!isNaN(num) && num > 0 && num <= 2000 && num > highestChapterFromToonily) {
+                    highestChapterFromToonily = num;
+                  }
+                }
+              });
+              
+              if (highestChapterFromToonily !== -1) {
+                console.log(`[DEBUG parseLatestChapterFromSite] Toonily Strategy 2 selector '${selector}' found highest chapter: ${highestChapterFromToonily}`);
+                break;
+              }
+            }
+          } catch (e) {
+            console.log(`[DEBUG parseLatestChapterFromSite] Toonily selector '${selector}' error: ${e.message}`);
+          }
+        }
+      }
+      
+      if (highestChapterFromToonily !== -1) {
+        console.log(`[DEBUG parseLatestChapterFromSite] Toonily-specific parsing successful: ${highestChapterFromToonily}`);
+        return highestChapterFromToonily;
+      }
+      
+      console.log(`[DEBUG parseLatestChapterFromSite] Toonily specific selectors failed, falling back to general parsing.`);
+    } catch (e) {
+      console.error(`[DEBUG parseLatestChapterFromSite] Toonily parsing error: ${e.message}`);
+    }
+  }
+
   // BATO.TO / MTO.TO SPECIFIC LOGIC ATTEMPT
   if (item.url.includes("bato.to/") || item.url.includes("mto.to/")) {
     console.log(`[DEBUG parseLatestChapterFromSite] Bato.to/mto.to site detected: ${item.url}. Attempting Bato-specific parsing.`);
@@ -422,15 +505,53 @@ async function parseLatestChapterFromSite(htmlContent, item) {
         chapterElements.forEach(element => {
             let num = -1;
             const textContent = element.textContent.trim();
+            
+            // Skip script tags, style tags, and other non-content elements entirely
+            if (element.tagName === 'SCRIPT' || 
+                element.tagName === 'STYLE' || 
+                element.tagName === 'NOSCRIPT' ||
+                element.tagName === 'HEAD' ||
+                element.hasAttribute('data-id') ||
+                element.hasAttribute('data-slug')) {
+                return; // Skip this element entirely
+            }
+            
             // Try specific keyword match first within the broader selection's text
             const keywordMatch = textContent.match(keywordChapterRegex);
             if (keywordMatch && keywordMatch[1]) {
                 num = parseFloat(keywordMatch[1]);
             } else {
-                // Fallback to general number match
-                const generalMatch = textContent.match(generalChapterNumberRegex);
-                if (generalMatch && generalMatch[1]) {
-                    num = parseFloat(generalMatch[1]);
+                // Much more restrictive fallback: avoid any code-like content
+                if (!textContent.includes('var ') && 
+                    !textContent.includes('let ') && 
+                    !textContent.includes('const ') && 
+                    !textContent.includes('bookId') && 
+                    !textContent.includes('bookSlug') && 
+                    !textContent.includes('function') && 
+                    !textContent.includes('window.') && 
+                    !textContent.includes('document.') && 
+                    !textContent.includes('addEventListener') && 
+                    !textContent.includes('{') && 
+                    !textContent.includes('}') && 
+                    !textContent.includes('=') && 
+                    !textContent.includes(';') &&
+                    !textContent.includes('class') &&
+                    !textContent.includes('#') &&
+                    !textContent.includes('px') &&
+                    !textContent.includes('http') &&
+                    !textContent.includes('script') &&
+                    !textContent.includes('style') &&
+                    textContent.length < 50 && // Reasonable text length for chapter info
+                    textContent.length > 0) { // Must have some content
+                    
+                    const generalMatch = textContent.match(generalChapterNumberRegex);
+                    if (generalMatch && generalMatch[1]) {
+                        const potentialNum = parseFloat(generalMatch[1]);
+                        // Additional validation: reasonable chapter number range
+                        if (potentialNum > 0 && potentialNum <= 2000) {
+                            num = potentialNum;
+                        }
+                    }
                 }
             }
 
@@ -1001,6 +1122,28 @@ async function checkAllManhwa(options = {}) {
         historySourceUsed: historySourceAttempted
       };
 
+      // Send real-time update for this series
+      const seriesUpdate = {
+        id: item.id,
+        title: item.title,
+        url: item.url,
+        latestChapterOnSite: latestChapterOnSite,
+        lastReadChapter: effectiveLastReadChapter,
+        hasUpdate: latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter,
+        timestamp: new Date().toISOString(),
+        bookmarkFolderName: item.bookmarkFolderName,
+        checkedAt: new Date().toISOString()
+      };
+
+      // Send real-time update to UI
+      if (browser && browser.runtime) {
+        browser.runtime.sendMessage({ 
+          command: "seriesUpdateChecked", 
+          seriesUpdate: seriesUpdate,
+          source: "background" 
+        });
+      }
+
       if (latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter) {
         console.log(`[BACKGROUND] New chapter found for ${item.title}: ${latestChapterOnSite} (last read: ${effectiveLastReadChapter})`);
         return {
@@ -1130,6 +1273,28 @@ async function checkAllManhwa(options = {}) {
           bookmarkFolderName: item.bookmarkFolderName, 
           historySourceUsed: historySourceAttempted
         };
+
+        // Send real-time update for this Omega series
+        const omegaSeriesUpdate = {
+          id: item.id,
+          title: item.title,
+          url: item.url,
+          latestChapterOnSite: latestChapterOnSite,
+          lastReadChapter: effectiveLastReadChapter,
+          hasUpdate: latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter,
+          timestamp: new Date().toISOString(),
+          bookmarkFolderName: item.bookmarkFolderName,
+          checkedAt: new Date().toISOString()
+        };
+
+        // Send real-time update to UI
+        if (browser && browser.runtime) {
+          browser.runtime.sendMessage({ 
+            command: "seriesUpdateChecked", 
+            seriesUpdate: omegaSeriesUpdate,
+            source: "background" 
+          });
+        }
 
         if (latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter) {
           console.log(`[BACKGROUND] New chapter found for ${item.title}: ${latestChapterOnSite} (last read: ${effectiveLastReadChapter})`);

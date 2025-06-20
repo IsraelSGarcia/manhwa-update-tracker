@@ -6,19 +6,118 @@ document.addEventListener('DOMContentLoaded', () => {
     const lastCheckDurationDiv = document.getElementById('lastCheckDuration');
     const updatesFoundCountDiv = document.getElementById('updatesFoundCount');
     const environmentInfoDiv = document.getElementById('environmentInfo');
+    
+    // Function to clear main sections when a new check starts
+    function clearMainSections() {
+        if (newChaptersContainer) {
+            newChaptersContainer.innerHTML = '<p>Loading results...</p>';
+        }
+        if (noNewChaptersContainer) {
+            noNewChaptersContainer.innerHTML = '';
+        }
+    }
 
     // Function to create HTML for a single manhwa item
     function createManhwaItemHtml(manhwa) {
         const latestChapterDisplay = manhwa.latestChapterOnSite !== null && manhwa.latestChapterOnSite !== undefined 
             ? manhwa.latestChapterOnSite 
             : 'N/A';
+        const checkedAtDisplay = manhwa.checkedAt ? new Date(manhwa.checkedAt).toLocaleString() : '';
+        const checkedAtHtml = checkedAtDisplay ? `<br><small class="checked-at">Checked at: ${checkedAtDisplay}</small>` : '';
         return `
-            <li>
+            <li id="series-${manhwa.id}" data-series-id="${manhwa.id}">
                 <a href="${manhwa.url}" target="_blank">${manhwa.title}</a><br>
                 <small>Latest on site: ${latestChapterDisplay} | Last read: ${manhwa.lastReadChapter || 0}</small>
+                ${checkedAtHtml}
             </li>
         `;
     }
+
+    // Function to update main sections with real-time series updates
+    function updateMainSectionsWithSeries(seriesUpdate) {
+        const folderName = seriesUpdate.bookmarkFolderName || '_NoFolder_';
+        const displayFolderName = folderName === '_NoFolder_' ? 'Uncategorized' : folderName;
+        const hasUpdate = seriesUpdate.hasUpdate;
+        
+        // Add checked at timestamp
+        const seriesWithTimestamp = {
+            ...seriesUpdate,
+            checkedAt: seriesUpdate.checkedAt || new Date().toISOString()
+        };
+        
+        if (hasUpdate) {
+            // Add to New Chapters section
+            addSeriesToSection(newChaptersContainer, seriesWithTimestamp, displayFolderName, 'new');
+        } else {
+            // Add to No New Chapters section  
+            addSeriesToSection(noNewChaptersContainer, seriesWithTimestamp, displayFolderName, 'none');
+        }
+    }
+
+    // Function to add a series to a specific section
+    function addSeriesToSection(container, series, folderName, folderIdBase) {
+        const safeFolderName = String(folderName).replace(/[^a-zA-Z0-9-_]/g, '_');
+        const detailsId = `${folderIdBase}_${safeFolderName}`;
+        
+        // Find or create the folder details element
+        let folderDetails = document.getElementById(detailsId);
+        if (!folderDetails) {
+            // Create new folder group
+            folderDetails = document.createElement('details');
+            folderDetails.id = detailsId;
+            folderDetails.open = true;
+            
+            const summary = document.createElement('summary');
+            summary.textContent = folderName;
+            folderDetails.appendChild(summary);
+            
+            const ul = document.createElement('ul');
+            folderDetails.appendChild(ul);
+            
+            // Add to container (sorted by folder name)
+            insertFolderSorted(container, folderDetails, folderName);
+            
+            // Clear "no results" message if it exists
+            const noResultsMsg = container.querySelector('p');
+            if (noResultsMsg && (
+                noResultsMsg.textContent.includes('No manhwa with new chapters') ||
+                noResultsMsg.textContent.includes('No manhwa without new chapters') ||
+                noResultsMsg.textContent.includes('Loading results')
+            )) {
+                noResultsMsg.remove();
+            }
+        }
+        
+        // Add series to the folder's list
+        const ul = folderDetails.querySelector('ul');
+        if (ul) {
+            const seriesHtml = createManhwaItemHtml(series);
+            ul.insertAdjacentHTML('afterbegin', seriesHtml);
+        }
+    }
+
+    // Function to insert folder in sorted order
+    function insertFolderSorted(container, newFolderDetails, folderName) {
+        const existingFolders = Array.from(container.querySelectorAll('details'));
+        
+        // Find the correct position to insert
+        let insertIndex = existingFolders.length;
+        for (let i = 0; i < existingFolders.length; i++) {
+            const existingFolderName = existingFolders[i].querySelector('summary').textContent;
+            if (folderName.localeCompare(existingFolderName) < 0) {
+                insertIndex = i;
+                break;
+            }
+        }
+        
+        if (insertIndex < existingFolders.length) {
+            container.insertBefore(newFolderDetails, existingFolders[insertIndex]);
+        } else {
+            container.appendChild(newFolderDetails);
+        }
+    }
+
+
 
     // Function to create HTML for a folder group
     function createFolderGroupHtml(folderName, manhwaList, folderIdBase) {
@@ -133,9 +232,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 historySourceUsedGlobal: request.historySourceUsedGlobal
             });
 
+
         } else if (request.command === "updateCheckStatus" && request.source === "background") {
             if (overallCheckStatusDiv) {
                 overallCheckStatusDiv.textContent = request.status;
+            }
+            
+            // If this is the start of a new check, clear the main sections
+            if (request.status && request.status.includes("Checking")) {
+                clearMainSections();
+            }
+        } else if (request.command === "seriesUpdateChecked" && request.source === "background") {
+            // Handle real-time series updates by adding to main sections
+            console.log("[updates.js] Received seriesUpdateChecked:", request.seriesUpdate);
+            if (request.seriesUpdate) {
+                updateMainSectionsWithSeries(request.seriesUpdate);
             }
         }
     });
