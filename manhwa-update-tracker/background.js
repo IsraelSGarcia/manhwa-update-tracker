@@ -68,6 +68,32 @@ async function fetchJson(url) {
   }
 }
 
+// Helper function to fetch JSON data with custom timeout
+async function fetchJsonWithTimeout(url, timeoutMs = 15000) {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs); 
+    const response = await fetch(url, { 
+        signal: controller.signal,
+        headers: { 
+            'Accept': 'application/json',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+        } 
+    });
+    clearTimeout(timeoutId);
+    console.log(`[FETCH DEBUG] ${url} - Status: ${response.status}, Headers:`, Object.fromEntries(response.headers.entries()));
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status} for ${url}`);
+    }
+    const jsonData = await response.json();
+    console.log(`[FETCH DEBUG] ${url} - Response:`, jsonData);
+    return jsonData;
+  } catch (error) {
+    console.log(`[FETCH DEBUG] ${url} - Error:`, error.message);
+    return null;
+  }
+}
+
 // Helper function to extract series slug from Omega Scans URL
 function getOmegaScansSeriesSlug(url) {
     try {
@@ -82,51 +108,95 @@ function getOmegaScansSeriesSlug(url) {
     return null;
 }
 
-// Helper function to parse latest chapter from Omega Scans API (LOGGING VERSION)
-async function parseLatestChapterFromOmegaScansAPI(item) {
+// Helper function to parse latest chapter from Omega Scans API with infinite retries
+async function parseLatestChapterFromOmegaScansAPI(item, maxRetries = 20) {
     const seriesSlug = getOmegaScansSeriesSlug(item.url);
     if (!seriesSlug) {
+        console.log(`[OMEGA DEBUG] Could not extract series slug from URL: ${item.url}`);
         return null;
     }
 
-    const seriesDetailsUrl = `https://api.omegascans.org/series/${seriesSlug}`;
-    const seriesData = await fetchJson(seriesDetailsUrl);
+    console.log(`[OMEGA DEBUG] Starting infinite retry API for series: ${seriesSlug}`);
 
-    if (!seriesData) {
-        return null;
-    }
-    
-    const seriesId = seriesData.id; 
+    for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        const startTime = performance.now();
+        
+        try {
+            console.log(`[OMEGA DEBUG] 🚀 Attempt ${attempt}/${maxRetries} for ${seriesSlug}`);
+            
+            // Retry series data fetch
+            const seriesDetailsUrl = `https://api.omegascans.org/series/${seriesSlug}`;
+            const seriesData = await fetchJsonWithTimeout(seriesDetailsUrl, 15000); // Longer timeout
+            
+            if (!seriesData || !seriesData.id) {
+                console.log(`[OMEGA DEBUG] Attempt ${attempt} - No series data for ${seriesSlug}, retrying...`);
+                await new Promise(resolve => setTimeout(resolve, 2000 * attempt)); // Exponential backoff
+                continue;
+            }
+            
+            console.log(`[OMEGA DEBUG] Attempt ${attempt} - Series data retrieved for ${seriesSlug}, ID: ${seriesData.id}`);
+            
+            // Retry chapters fetch
+            const chaptersApiUrl = `https://api.omegascans.org/chapter/query?page=1&perPage=5&series_id=${seriesData.id}`;
+            const chaptersResponse = await fetchJsonWithTimeout(chaptersApiUrl, 15000); // Longer timeout
 
-    if (!seriesId) {
-        return null;
-    }
+            if (!chaptersResponse || !chaptersResponse.data || !Array.isArray(chaptersResponse.data) || chaptersResponse.data.length === 0) {
+                console.log(`[OMEGA DEBUG] Attempt ${attempt} - No chapters data for series ID: ${seriesData.id}, retrying...`);
+                await new Promise(resolve => setTimeout(resolve, 2000 * attempt)); // Exponential backoff
+                continue;
+            }
 
-    // Fetch up to 5 latest chapters to check for non-premium ones
-    const chaptersApiUrl = `https://api.omegascans.org/chapter/query?page=1&perPage=5&series_id=${seriesId}`;
-    const chaptersResponse = await fetchJson(chaptersApiUrl);
+            console.log(`[OMEGA DEBUG] Attempt ${attempt} - Found ${chaptersResponse.data.length} chapters for ${seriesSlug}`);
 
-    if (!chaptersResponse || !chaptersResponse.data || !Array.isArray(chaptersResponse.data) || chaptersResponse.data.length === 0) {
-        return null;
-    }
+            // Iterate through fetched chapters to find the latest non-premium one
+            for (const chapterEntry of chaptersResponse.data) {
+                const isPremium = chapterEntry.price !== undefined && chapterEntry.price > 0;
 
-    // Iterate through fetched chapters to find the latest non-premium one
-    for (const chapterEntry of chaptersResponse.data) {
-        // A chapter is premium if its price is greater than 0.
-        const isPremium = chapterEntry.price !== undefined && chapterEntry.price > 0;
-
-        if (!isPremium && chapterEntry.chapter_name && typeof chapterEntry.chapter_name === 'string') {
-            const nameMatch = chapterEntry.chapter_name.match(/Chapter\s*(\d+(\.\d+)?)/i);
-            if (nameMatch && nameMatch[1]) {
-                const numFromName = parseFloat(nameMatch[1]);
-                if (!isNaN(numFromName)) {
-                    return numFromName; // Return the first non-premium chapter number found
+                if (!isPremium && chapterEntry.chapter_name && typeof chapterEntry.chapter_name === 'string') {
+                    const nameMatch = chapterEntry.chapter_name.match(/Chapter\s*(\d+(\.\d+)?)/i);
+                    if (nameMatch && nameMatch[1]) {
+                        const numFromName = parseFloat(nameMatch[1]);
+                        if (!isNaN(numFromName)) {
+                            const duration = performance.now() - startTime;
+                            console.log(`[OMEGA DEBUG] ✅ SUCCESS! Chapter ${numFromName} for ${seriesSlug} on attempt ${attempt} in ${duration.toFixed(0)}ms`);
+                            return numFromName; 
+                        }
+                    }
                 }
+            }
+            
+            console.log(`[OMEGA DEBUG] Attempt ${attempt} - No non-premium chapters found for ${seriesSlug}, retrying...`);
+            await new Promise(resolve => setTimeout(resolve, 1000 * attempt));
+            
+        } catch (error) {
+            const duration = performance.now() - startTime;
+            console.log(`[OMEGA DEBUG] Attempt ${attempt} error for ${seriesSlug} in ${duration.toFixed(0)}ms: ${error.message}`);
+            if (attempt < maxRetries) {
+                await new Promise(resolve => setTimeout(resolve, 2000 * attempt)); // Exponential backoff
             }
         }
     }
-    // If all fetched chapters are premium or no valid chapter number found
+    
+    console.log(`[OMEGA DEBUG] ❌ FAILED to get chapter for ${seriesSlug} after ${maxRetries} attempts`);
     return null;
+}
+
+// Batch process all Omega Scans series at once
+async function batchProcessOmegaScans(omegaItems) {
+    console.log(`[OMEGA BATCH] 🔥 Starting batch processing for ${omegaItems.length} Omega Scans series`);
+    
+    const results = new Map();
+    const promises = omegaItems.map(async (item) => {
+        const chapter = await parseLatestChapterFromOmegaScansAPI(item);
+        results.set(item.url, chapter);
+        return { item, chapter };
+    });
+    
+    // Wait for all API calls to complete
+    await Promise.all(promises);
+    
+    console.log(`[OMEGA BATCH] ✅ Batch processing complete for ${omegaItems.length} series`);
+    return results;
 }
 
 // New function to parse chapter by opening the URL in a new, inactive tab
@@ -137,9 +207,18 @@ async function parseChapterInNewTab(item) {
     const onTabUpdatedListener = (tabId, changeInfo, tab) => {
       if (tabId === tempTabId && changeInfo.status === 'complete') {
         console.log(`[DEBUG parseChapterInNewTab] Tab ${tabId} loaded complete for ${item.url}. Sending message to content script.`);
+        
+        // Determine selector - provide default for Omega Scans if missing or if it's "body"
+        let selector = item.siteConfig?.latestChapterSelector;
+        if (item.url.includes("omegascans.org") && (!selector || selector.trim() === "" || selector.trim() === "body")) {
+          selector = "a[href*='/chapter-']:not([href*='comment']):not([href*='page'])"; // Omega Scans chapter links only
+          console.log(`[DEBUG parseChapterInNewTab] Using default Omega Scans selector: ${selector} (was: "${item.siteConfig?.latestChapterSelector}")`);
+        }
+        console.log(`[DEBUG parseChapterInNewTab] Sending selector: "${selector}" for ${item.url}`);
+        
         browser.tabs.sendMessage(tabId, {
           command: "parseManhwaPageInTab",
-          selector: item.siteConfig.latestChapterSelector, // Send configured selector
+          selector: selector, // Send configured or default selector
           tabToParseId: tabId // <<< ADDED THIS LINE
         }).then(response => {
           console.log(`[DEBUG parseChapterInNewTab] Response from content script for ${item.url}:`, response);
@@ -204,13 +283,9 @@ async function parseLatestChapterFromSite(htmlContent, item) {
     return null;
   }
   
-  // OmegaScans uses its API, so it bypasses the tab parsing logic for now.
+  // OmegaScans is handled by batch processing - this should not be called for Omega sites
   if (item.url.includes("omegascans.org")) {
-    const apiChapter = await parseLatestChapterFromOmegaScansAPI(item);
-    if (apiChapter !== null) {
-        return apiChapter; 
-    }
-    // If API fails, don't fall back to generic HTML parsing for OmegaScans for now
+    console.log(`[DEBUG] OmegaScans URL ${item.url} should be handled by batch processing, not here`);
     return null; 
   }
 
@@ -837,30 +912,25 @@ async function checkAllManhwa(options = {}) {
       return;
     }
 
-    let checkedCount = 0;
-    const totalCount = manhwaList.length;
-
-    for (const item of manhwaList) {
-      checkedCount++;
-      const progressMessage = `Checking ${item.title} (${checkedCount}/${totalCount})...`;
+    // Helper function to process a single manhwa item
+    async function processSingleManhwa(item, index, totalCount) {
+      const progressMessage = `Checking ${item.title} (${index + 1}/${totalCount})...`;
       console.log(`[BACKGROUND] ${progressMessage}`);
       if (browser && browser.runtime) {
         browser.runtime.sendMessage({ command: "updateCheckStatus", status: progressMessage, source: "background" });
       }
 
-    let latestChapterOnSite = null;
+      let latestChapterOnSite = null;
       let htmlContent = null;
       let effectiveLastReadChapter = item.lastReadChapter || 0;
       let chapterFromHistory = 0; 
-      let historySourceAttempted = globalHistorySource; // Use the globally determined source
+      let historySourceAttempted = globalHistorySource;
 
       try {
         if (IS_PC_ENVIRONMENT) {
-          // Always use Standard Browser History on PC
           console.log(`[BACKGROUND] Using ${historySourceAttempted} for ${item.title}`);
           chapterFromHistory = await getChapterFromHistory(item.url, item.title);
         } else {
-          // Always use Custom Extension History on Mobile/Fallback
           console.log(`[BACKGROUND] Using ${historySourceAttempted} for ${item.title}`);
           chapterFromHistory = await getChapterFromExtensionHistory(item.url, item.title);
         }
@@ -874,16 +944,16 @@ async function checkAllManhwa(options = {}) {
         if (chapterFromHistory > effectiveLastReadChapter) {
           console.log(`[BACKGROUND] Updating last read for ${item.title} from history (${historySourceAttempted}): ${chapterFromHistory} (was ${effectiveLastReadChapter})`);
           effectiveLastReadChapter = chapterFromHistory;
-          item.lastReadChapter = effectiveLastReadChapter; // Update the item in the manhwaList directly
-          updatedManhwaInfoForStorage = true; // Set to true if any item's lastReadChapter is updated
+          item.lastReadChapter = effectiveLastReadChapter;
+          updatedManhwaInfoForStorage = true;
         }
-    } catch (e) {
+      } catch (e) {
         console.warn(`[BACKGROUND] Error during history fetching for ${item.title} (attempted: ${historySourceAttempted}): ${e.message}.`);
         historySourceAttempted += " (Error)"; 
       }
 
       let directParseResult = null;
-      latestChapterOnSite = null; // Initialize latestChapterOnSite
+      latestChapterOnSite = null;
 
       if (item.url.includes("mangaforfree.com")) {
         console.log(`[BACKGROUND] mangaforfree.com detected. Attempting AJAX parse for ${item.url}.`);
@@ -895,8 +965,6 @@ async function checkAllManhwa(options = {}) {
           console.log(`[BACKGROUND] mangaforfree.com AJAX parse failed for ${item.url}. Will fall back to tab parsing.`);
         }
       } else {
-        // For OmegaScans and all other sites, attempt direct fetch/parse first.
-        // OmegaScans has its API logic within parseLatestChapterFromSite.
         if (!item.url.includes("omegascans.org")) { 
             htmlContent = await fetchHtml(item.url);
         } 
@@ -905,7 +973,7 @@ async function checkAllManhwa(options = {}) {
         latestChapterOnSite = directParseResult;
       }
       
-      // Fallback to tab-based parsing if direct parse (including AJAX attempt for mangaforfree) resulted in null/0
+      // Fallback to tab-based parsing if direct parse failed
       if (latestChapterOnSite === null || latestChapterOnSite === 0) { 
         console.log(`[BACKGROUND] Direct/AJAX parse result for ${item.title} was ${latestChapterOnSite}. Attempting tab-based parsing.`);
         const tabParseResult = await parseChapterInNewTab(item);
@@ -917,7 +985,7 @@ async function checkAllManhwa(options = {}) {
           } else {
             console.log(`[BACKGROUND] Tab result (${tabParseResult}) not better than or equal to direct (${directParseResult}). Sticking with direct for ${item.title}.`);
           }
-    } else {
+        } else {
           console.log(`[BACKGROUND] Tab-based parsing did not yield a chapter for ${item.title}. Sticking with direct parse result: ${directParseResult}`);
         }
       }
@@ -930,39 +998,166 @@ async function checkAllManhwa(options = {}) {
         latestChapterOnSite: latestChapterOnSite, 
         lastReadChapter: effectiveLastReadChapter,
         bookmarkFolderName: item.bookmarkFolderName, 
-        historySourceUsed: historySourceAttempted // Add the history source information
+        historySourceUsed: historySourceAttempted
       };
 
       if (latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter) {
         console.log(`[BACKGROUND] New chapter found for ${item.title}: ${latestChapterOnSite} (last read: ${effectiveLastReadChapter})`);
-        // Add to flat list for existing features (badge, simple notifications)
-        newChapterDetails.push({
-          id: item.id,
-          title: item.title,
-          url: item.url,
-          latestChapterOnSite: latestChapterOnSite,
-          lastReadChapter: effectiveLastReadChapter, 
-          timestamp: new Date().toISOString(),
-          bookmarkFolderId: item.bookmarkFolderId,
-          bookmarkFolderName: item.bookmarkFolderName
-        });
-
-        // Add to new grouped structure
-        if (!newChaptersByFolder[folderName]) {
-          newChaptersByFolder[folderName] = [];
-        }
-        newChaptersByFolder[folderName].push(processedManhwaInfo);
+        return {
+          type: 'new',
+          folderName,
+          processedInfo: processedManhwaInfo,
+          updateInfo: {
+            id: item.id,
+            title: item.title,
+            url: item.url,
+            latestChapterOnSite: latestChapterOnSite,
+            lastReadChapter: effectiveLastReadChapter, 
+            timestamp: new Date().toISOString(),
+            bookmarkFolderId: item.bookmarkFolderId,
+            bookmarkFolderName: item.bookmarkFolderName
+          }
+        };
       } else {
         if (latestChapterOnSite === null) {
           console.log(`[BACKGROUND] Could not determine latest chapter for ${item.title} after all attempts.`);
         } else {
           console.log(`[BACKGROUND] No new chapter for ${item.title}. Latest on site: ${latestChapterOnSite}, last read: ${effectiveLastReadChapter}`);
         }
-        // Add to new grouped structure for items with no new chapters
-        if (!noNewChaptersByFolder[folderName]) {
-          noNewChaptersByFolder[folderName] = [];
+        return {
+          type: 'no_update',
+          folderName,
+          processedInfo: processedManhwaInfo
+        };
+      }
+    }
+
+    // Separate Omega Scans from other sites for batch processing
+    const omegaItems = manhwaList.filter(item => item.url.includes("omegascans.org"));
+    const nonOmegaItems = manhwaList.filter(item => !item.url.includes("omegascans.org"));
+    
+    console.log(`[BACKGROUND] 🔥 Processing strategy: ${nonOmegaItems.length} non-Omega series first, then ${omegaItems.length} Omega series in batch`);
+
+    // Process non-Omega sites first (faster, more reliable)
+    if (nonOmegaItems.length > 0) {
+      console.log(`[BACKGROUND] 📡 Processing ${nonOmegaItems.length} non-Omega series...`);
+      
+      const batchSize = 12;
+      const totalNonOmega = nonOmegaItems.length;
+      let processedCount = 0;
+
+      for (let i = 0; i < nonOmegaItems.length; i += batchSize) {
+        const batch = nonOmegaItems.slice(i, i + batchSize);
+        
+        const batchPromises = batch.map((item, batchIndex) => 
+          processSingleManhwa(item, i + batchIndex, totalNonOmega)
+        );
+        
+        const batchResults = await Promise.all(batchPromises);
+        processedCount += batch.length;
+        
+        // Process results
+        for (const result of batchResults) {
+          if (result.type === 'new') {
+            newChapterDetails.push(result.updateInfo);
+            if (!newChaptersByFolder[result.folderName]) {
+              newChaptersByFolder[result.folderName] = [];
+            }
+            newChaptersByFolder[result.folderName].push(result.processedInfo);
+          } else {
+            if (!noNewChaptersByFolder[result.folderName]) {
+              noNewChaptersByFolder[result.folderName] = [];
+            }
+            noNewChaptersByFolder[result.folderName].push(result.processedInfo);
+          }
         }
-        noNewChaptersByFolder[folderName].push(processedManhwaInfo);
+        
+        if (browser && browser.runtime) {
+          browser.runtime.sendMessage({ 
+            command: "updateCheckStatus", 
+            status: `Processed ${processedCount}/${totalNonOmega} non-Omega sites...`, 
+            source: "background" 
+          });
+        }
+      }
+    }
+
+    // Now batch process all Omega Scans series at once with infinite retries
+    if (omegaItems.length > 0) {
+      console.log(`[BACKGROUND] 🔥 Starting Omega Scans batch processing for ${omegaItems.length} series...`);
+      
+      if (browser && browser.runtime) {
+        browser.runtime.sendMessage({ 
+          command: "updateCheckStatus", 
+          status: `Processing ${omegaItems.length} Omega Scans series (API mode)...`, 
+          source: "background" 
+        });
+      }
+
+      const omegaResults = await batchProcessOmegaScans(omegaItems);
+      
+      // Process Omega results
+      for (const item of omegaItems) {
+        let latestChapterOnSite = omegaResults.get(item.url);
+        let effectiveLastReadChapter = item.lastReadChapter || 0;
+        let chapterFromHistory = 0;
+        let historySourceAttempted = globalHistorySource;
+
+        // Get history for this Omega series
+        try {
+          if (IS_PC_ENVIRONMENT) {
+            chapterFromHistory = await getChapterFromHistory(item.url, item.title);
+          } else {
+            chapterFromHistory = await getChapterFromExtensionHistory(item.url, item.title);
+          }
+
+          if (chapterFromHistory > effectiveLastReadChapter) {
+            effectiveLastReadChapter = chapterFromHistory;
+            item.lastReadChapter = effectiveLastReadChapter;
+            updatedManhwaInfoForStorage = true;
+          }
+        } catch (e) {
+          console.warn(`[BACKGROUND] Error during history fetching for ${item.title}: ${e.message}`);
+        }
+
+        const folderName = item.bookmarkFolderName || "_NoFolder_";
+        const processedManhwaInfo = {
+          id: item.id,
+          title: item.title,
+          url: item.url,
+          latestChapterOnSite: latestChapterOnSite, 
+          lastReadChapter: effectiveLastReadChapter,
+          bookmarkFolderName: item.bookmarkFolderName, 
+          historySourceUsed: historySourceAttempted
+        };
+
+        if (latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter) {
+          console.log(`[BACKGROUND] New chapter found for ${item.title}: ${latestChapterOnSite} (last read: ${effectiveLastReadChapter})`);
+          newChapterDetails.push({
+            id: item.id,
+            title: item.title,
+            url: item.url,
+            latestChapterOnSite: latestChapterOnSite,
+            lastReadChapter: effectiveLastReadChapter, 
+            timestamp: new Date().toISOString(),
+            bookmarkFolderId: item.bookmarkFolderId,
+            bookmarkFolderName: item.bookmarkFolderName
+          });
+          if (!newChaptersByFolder[folderName]) {
+            newChaptersByFolder[folderName] = [];
+          }
+          newChaptersByFolder[folderName].push(processedManhwaInfo);
+        } else {
+          if (latestChapterOnSite === null) {
+            console.log(`[BACKGROUND] Could not determine latest chapter for ${item.title} after all API attempts.`);
+          } else {
+            console.log(`[BACKGROUND] No new chapter for ${item.title}. Latest on site: ${latestChapterOnSite}, last read: ${effectiveLastReadChapter}`);
+          }
+          if (!noNewChaptersByFolder[folderName]) {
+            noNewChaptersByFolder[folderName] = [];
+          }
+          noNewChaptersByFolder[folderName].push(processedManhwaInfo);
+        }
       }
     }
 
@@ -1040,11 +1235,13 @@ async function checkAllManhwa(options = {}) {
           status: finalStatusMessage,
           duration: durationSeconds,
           newUpdatesCount: newUpdatesFoundOverall,
+          checkedAt: new Date().toISOString(), // Fix for N/A values
           groupedResults: { 
               newChaptersByFolder: newChaptersByFolder,
               noNewChaptersByFolder: noNewChaptersByFolder
           },
           foldersChecked: foldersToCheck, // Send this info too
+          deviceEnvironment: deviceEnvironmentString, // Fix for N/A values
           source: "background"
         });
     }
@@ -1126,4 +1323,4 @@ browser.browserAction.onClicked.addListener((tab) => {
   browser.tabs.create({
     url: browser.runtime.getURL("popup.html")
   });
-}); 
+});

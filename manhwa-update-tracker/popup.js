@@ -190,15 +190,15 @@ document.addEventListener('DOMContentLoaded', () => {
   // Function to update popup status display
   function updatePopupStatus(stats) {
     if (!stats) {
-      if (popupLastCheckedSpan) popupLastCheckedSpan.textContent = 'N/A';
-      if (popupNewChaptersSpan) popupNewChaptersSpan.textContent = 'N/A';
+      if (popupLastCheckedSpan) popupLastCheckedSpan.textContent = 'Never';
+      if (popupNewChaptersSpan) popupNewChaptersSpan.textContent = '0';
       return;
     }
     if (popupLastCheckedSpan) {
-      popupLastCheckedSpan.textContent = stats.checkedAt ? new Date(stats.checkedAt).toLocaleTimeString() : 'N/A';
+      popupLastCheckedSpan.textContent = stats.checkedAt ? new Date(stats.checkedAt).toLocaleTimeString() : 'Never';
     }
     if (popupNewChaptersSpan) {
-      popupNewChaptersSpan.textContent = stats.updatesFound !== undefined ? stats.updatesFound : 'N/A';
+      popupNewChaptersSpan.textContent = stats.updatesFound !== undefined ? stats.updatesFound : '0';
     }
   }
 
@@ -371,4 +371,4 @@ document.addEventListener('DOMContentLoaded', () => {
   loadLastCheckStats();
   // checkAndUpdateViewChaptersButtonVisibility(); // Called within loadLastCheckStats
 
-}); 
+});

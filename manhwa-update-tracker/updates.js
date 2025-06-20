@@ -81,9 +81,9 @@ document.addEventListener('DOMContentLoaded', () => {
         console.log("[updates.js] updateOverallStatus called with stats:", JSON.parse(JSON.stringify(stats)));
 
         if (overallCheckStatusDiv) overallCheckStatusDiv.textContent = stats.status || "Status not available.";
-        if (lastCheckedAtDiv) lastCheckedAtDiv.textContent = stats.checkedAt ? new Date(stats.checkedAt).toLocaleString() : "N/A";
-        if (lastCheckDurationDiv) lastCheckDurationDiv.textContent = stats.duration ? `${stats.duration.toFixed(2)} seconds` : "N/A";
-        if (updatesFoundCountDiv) updatesFoundCountDiv.textContent = stats.updatesFound !== undefined ? stats.updatesFound : "N/A";
+        if (lastCheckedAtDiv) lastCheckedAtDiv.textContent = stats.checkedAt ? new Date(stats.checkedAt).toLocaleString() : "Never";
+        if (lastCheckDurationDiv) lastCheckDurationDiv.textContent = stats.duration ? `${stats.duration.toFixed(2)} seconds` : "Unknown";
+        if (updatesFoundCountDiv) updatesFoundCountDiv.textContent = stats.updatesFound !== undefined ? stats.updatesFound : "0";
         
         if (environmentInfoDiv) {
             console.log("[updates.js] environmentInfoDiv found.");
@@ -139,4 +139,4 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
     });
-}); 
+});

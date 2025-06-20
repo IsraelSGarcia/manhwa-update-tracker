@@ -29,8 +29,8 @@ def compress_manhwa_tracker():
             for file in files:
                 # Get the full file path
                 file_path = os.path.join(root, file)
-                # Get the relative path for the zip archive
-                arc_path = os.path.relpath(file_path, os.path.dirname(source_folder))
+                # Get the relative path for the zip archive (relative to source_folder, not its parent)
+                arc_path = os.path.relpath(file_path, source_folder)
                 # Add file to zip
                 zipf.write(file_path, arc_path)
                 print(f"Added: {arc_path}")
@@ -39,4 +39,4 @@ def compress_manhwa_tracker():
     print(f"Archive size: {os.path.getsize(zip_filename)} bytes")
 
 if __name__ == "__main__":
-    compress_manhwa_tracker() 
+    compress_manhwa_tracker()
