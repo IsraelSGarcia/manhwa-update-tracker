@@ -1185,7 +1185,7 @@ async function checkAllManhwa(options = {}) {
     if (nonOmegaItems.length > 0) {
       console.log(`[BACKGROUND] 📡 Processing ${nonOmegaItems.length} non-Omega series...`);
       
-      const batchSize = 12;
+      const batchSize = 50;
       const totalNonOmega = nonOmegaItems.length;
       let processedCount = 0;
 
@@ -1434,18 +1434,41 @@ browser.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return false; 
   } else if (request.command === "getBookmarkFolders") {
     console.log("[BACKGROUND] 'getBookmarkFolders' command received.");
-    getManhwaList().then(manhwaList => {
-      const folderNames = new Set();
+    Promise.all([
+      getManhwaList(),
+      browser.storage.local.get(['persistentFolders', 'lastCheckStats'])
+    ]).then(([manhwaList, storageData]) => {
+      // Get current folders from manhwa list
+      const currentFolders = new Set();
       if (manhwaList && manhwaList.length > 0) {
         manhwaList.forEach(item => {
-          folderNames.add(item.bookmarkFolderName || "_NoFolder_");
+          currentFolders.add(item.bookmarkFolderName || "_NoFolder_");
         });
       }
-      const sortedFolders = Array.from(folderNames).sort();
-      sendResponse({ folders: sortedFolders });
+      
+      // Get persistent folders (never delete these)
+      const persistentFolders = new Set(storageData.persistentFolders || []);
+      
+      // Get last checked folders to maintain selection
+      const lastCheckedFolders = (storageData.lastCheckStats && storageData.lastCheckStats.foldersChecked) 
+        ? storageData.lastCheckStats.foldersChecked 
+        : [];
+      
+      // Merge current and persistent folders
+      const allFolders = new Set([...currentFolders, ...persistentFolders]);
+      
+      // Update persistent folders storage
+      const updatedPersistentFolders = Array.from(allFolders);
+      browser.storage.local.set({ persistentFolders: updatedPersistentFolders });
+      
+      const sortedFolders = Array.from(allFolders).sort();
+      sendResponse({ 
+        folders: sortedFolders,
+        lastCheckedFolders: lastCheckedFolders
+      });
     }).catch(error => {
       console.error("[BACKGROUND] Error fetching manhwa list for getBookmarkFolders:", error);
-      sendResponse({ folders: [], error: error.message });
+      sendResponse({ folders: [], lastCheckedFolders: [], error: error.message });
     });
     return true; // Indicates that sendResponse will be called asynchronously.
   }

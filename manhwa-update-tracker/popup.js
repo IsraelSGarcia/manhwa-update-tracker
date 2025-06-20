@@ -283,27 +283,65 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   function populatePopupFolderSelection(folders, lastCheckedFolders) {
-    popupFolderSelectionContainer.innerHTML = '<p>Select folders:</p>'; // Clear previous
+    popupFolderSelectionContainer.innerHTML = '<p>Select folders to check:</p>'; // Clear previous
     if (!folders || folders.length === 0) {
       popupFolderSelectionContainer.innerHTML = '<p>No bookmark folders found.</p>';
       popupStartFolderCheckButton.classList.add('hidden');
       return;
     }
+
+    // Create "Select All" / "Deselect All" controls
+    const selectAllDiv = document.createElement('div');
+    selectAllDiv.style.marginBottom = '10px';
+    selectAllDiv.style.borderBottom = '1px solid #ccc';
+    selectAllDiv.style.paddingBottom = '8px';
+    
+    const selectAllBtn = document.createElement('button');
+    selectAllBtn.textContent = 'Select All';
+    selectAllBtn.style.marginRight = '10px';
+    selectAllBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      popupFolderSelectionContainer.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = true);
+    });
+    
+    const deselectAllBtn = document.createElement('button');
+    deselectAllBtn.textContent = 'Deselect All';
+    deselectAllBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      popupFolderSelectionContainer.querySelectorAll('input[type="checkbox"]').forEach(cb => cb.checked = false);
+    });
+    
+    selectAllDiv.appendChild(selectAllBtn);
+    selectAllDiv.appendChild(deselectAllBtn);
+    popupFolderSelectionContainer.appendChild(selectAllDiv);
+
+    // Add folder checkboxes
     folders.sort().forEach(folderName => {
       const div = document.createElement('div');
+      div.style.marginBottom = '5px';
+      
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       const safeId = `popup_folder_cb_${folderName.replace(/[^a-zA-Z0-9-_]/g, '_')}`;
       checkbox.id = safeId;
       checkbox.value = folderName;
+      
+      // Improved selection logic: 
+      // - If we have lastCheckedFolders, use those
+      // - If no lastCheckedFolders (first time), check all
       checkbox.checked = (!lastCheckedFolders || lastCheckedFolders.length === 0) ? true : lastCheckedFolders.includes(folderName);
+      
       const label = document.createElement('label');
       label.htmlFor = safeId;
       label.textContent = folderName === '_NoFolder_' ? 'Uncategorized' : folderName;
+      label.style.marginLeft = '8px';
+      label.style.cursor = 'pointer';
+      
       div.appendChild(checkbox);
       div.appendChild(label);
       popupFolderSelectionContainer.appendChild(div);
     });
+
     popupFolderSelectionContainer.classList.remove('hidden');
     popupStartFolderCheckButton.classList.remove('hidden');
     popupStartFolderCheckButton.disabled = false;
@@ -315,12 +353,13 @@ document.addEventListener('DOMContentLoaded', () => {
       popupCheckSpecificFoldersButton.disabled = true;
       popupCheckAllButton.disabled = true; // Disable other check button too
       try {
-        const [foldersResponse, storageData] = await Promise.all([
-          browser.runtime.sendMessage({ command: "getBookmarkFolders" }),
-          browser.storage.local.get('lastCheckStats')
-        ]);
+        const foldersResponse = await browser.runtime.sendMessage({ command: "getBookmarkFolders" });
         const folders = (foldersResponse && foldersResponse.folders) ? foldersResponse.folders : [];
-        const lastCheckedFolders = (storageData.lastCheckStats && storageData.lastCheckStats.foldersChecked) ? storageData.lastCheckStats.foldersChecked : [];
+        const lastCheckedFolders = (foldersResponse && foldersResponse.lastCheckedFolders) ? foldersResponse.lastCheckedFolders : [];
+        
+        console.log("[popup.js] Folders received:", folders);
+        console.log("[popup.js] Last checked folders:", lastCheckedFolders);
+        
         populatePopupFolderSelection(folders, lastCheckedFolders);
         setPopupMessage("Select folders and start check.");
       } catch (err) {
