@@ -17,6 +17,7 @@
       <h2>Data Management</h2>
       <div class="actions">
         <button type="button" id="exportManhwaListButton">Export Tracked List</button>
+        <button type="button" id="exportAllDataButton" class="btn-info">Export All Data (History, Bookmarks, etc.)</button>
         <label for="importManhwaListFile" class="button-like-label btn-success">
           Import Tracked List (from file)
         </label>
@@ -24,7 +25,7 @@
         <button type="button" id="importFromBookmarkFolderSetupButton" class="btn-info">Import from Bookmark Folder</button>
         <button type="button" id="deleteAllManhwaButton" class="btn-danger">Delete All Tracked Series</button>
       </div>
-      <div id="dataManagementStatus" class="status-message info" style="margin-top: 1rem;"></div>
+      <div id="dataManagementStatus" class="status-message info hidden" style="margin-top: 1rem;"></div>
 
       <!-- Section for bookmark folder import -->
       <div id="bookmarkImportSection" class="hidden" style="margin-top:1rem; padding:1rem; border:1px solid var(--border-color); border-radius: var(--border-radius); background-color: var(--medium-bg);">
@@ -95,6 +96,18 @@
     </div>
   </div>
 
+  <script src="export-all-data.js"></script>
+  <script>
+    // Wait for DOM and scripts to load
+    document.addEventListener('DOMContentLoaded', function() {
+      console.log('[OPTIONS] Page loaded, checking for export function...');
+      if (typeof window.exportExtensionData !== 'undefined') {
+        console.log('[OPTIONS] exportExtensionData is available');
+      } else {
+        console.warn('[OPTIONS] exportExtensionData not yet available (will be defined by options.js)');
+      }
+    });
+  </script>
   <script src="options.js"></script>
 </body>
 </html> 

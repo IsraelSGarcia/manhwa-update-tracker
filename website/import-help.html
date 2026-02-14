@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Import Extension Data</title>
+  <link rel="stylesheet" href="../src/ui/style.css">
+  <style>
+    body {
+      max-width: 800px;
+      margin: 2rem auto;
+      padding: 0 1rem;
+    }
+    .import-section {
+      padding: 2rem;
+      background: rgba(225, 235, 250, 0.7);
+      border-radius: 6px;
+      margin-bottom: 2rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="section">
+    <h1>Import Extension Data</h1>
+    <p>To export data from the extension:</p>
+    <ol>
+      <li>Open the extension's options page</li>
+      <li>Use the export button, or</li>
+      <li>Open the browser console and run: <code>exportExtensionData()</code></li>
+    </ol>
+    
+    <div class="import-section">
+      <h2>Import Data</h2>
+      <input type="file" id="dataFile" accept=".json">
+      <button id="importBtn" class="button">Import</button>
+      <div id="status"></div>
+    </div>
+  </div>
+  
+  <script>
+    document.getElementById('importBtn').addEventListener('click', async () => {
+      const file = document.getElementById('dataFile').files[0];
+      if (!file) {
+        document.getElementById('status').textContent = 'Please select a file';
+        return;
+      }
+      
+      const text = await file.text();
+      const data = JSON.parse(text);
+      
+      // Store in localStorage
+      Object.keys(data.data).forEach(key => {
+        localStorage.setItem(`manhwa_${key}`, JSON.stringify(data.data[key]));
+      });
+      
+      document.getElementById('status').textContent = 'Data imported! Redirecting...';
+      setTimeout(() => {
+        window.location.href = 'index.html';
+      }, 1000);
+    });
+  </script>
+</body>
+</html>

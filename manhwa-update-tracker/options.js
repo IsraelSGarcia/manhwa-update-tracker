@@ -1,4 +1,63 @@
 document.addEventListener('DOMContentLoaded', () => {
+    // Maximum reasonable chapter number (anything higher is likely a timestamp or error)
+    const MAX_REASONABLE_CHAPTER = 5000;
+
+    // Function to validate and fix lastReadChapter values that look like timestamps
+    function validateLastReadChapter(lastReadChapter) {
+        if (typeof lastReadChapter !== 'number' || isNaN(lastReadChapter)) {
+            return 0;
+        }
+        
+        // Check if the value looks like a Unix timestamp (in seconds or milliseconds)
+        // Timestamps in seconds are typically >= 1000000000 (year 2001)
+        // Timestamps in milliseconds are typically >= 1000000000000 (year 2001)
+        // If it's >= MAX_REASONABLE_CHAPTER and looks like a timestamp, reset it
+        if (lastReadChapter >= MAX_REASONABLE_CHAPTER) {
+            // Check if it's a timestamp: if dividing by current time gives a reasonable ratio
+            const now = Date.now(); // milliseconds
+            const nowSeconds = Math.floor(now / 1000);
+            
+            // If it's close to a timestamp (within 50 years), it's likely a timestamp
+            if ((lastReadChapter >= 1000000000 && lastReadChapter <= nowSeconds + 1576800000) || // seconds timestamp, up to 50 years from now
+                (lastReadChapter >= 1000000000000 && lastReadChapter <= now + 1576800000000)) {  // milliseconds timestamp, up to 50 years from now
+                console.warn(`[OPTIONS] Detected timestamp-like value ${lastReadChapter} in lastReadChapter. Resetting to 0.`);
+                return 0;
+            }
+        }
+        
+        // Ensure non-negative
+        return Math.max(0, lastReadChapter);
+    }
+
+    // Function to validate and clean an entire manhwa list
+    function validateManhwaList(manhwaList) {
+        if (!Array.isArray(manhwaList)) {
+            return [];
+        }
+        
+        let fixedCount = 0;
+        const cleanedList = manhwaList.map(item => {
+            const originalLastRead = item.lastReadChapter;
+            const fixedLastRead = validateLastReadChapter(originalLastRead);
+            
+            if (originalLastRead !== fixedLastRead) {
+                fixedCount++;
+                console.warn(`[OPTIONS] Fixed lastReadChapter for "${item.title || item.id}": ${originalLastRead} -> ${fixedLastRead}`);
+            }
+            
+            return {
+                ...item,
+                lastReadChapter: fixedLastRead
+            };
+        });
+        
+        if (fixedCount > 0) {
+            console.log(`[OPTIONS] Validated manhwa list: fixed ${fixedCount} series with invalid lastReadChapter values.`);
+        }
+        
+        return cleanedList;
+    }
+
     const manhwaForm = document.getElementById('manhwaForm');
     const manhwaListContainer = document.getElementById('manhwaListContainer');
     const noManhwaMessage = document.getElementById('noManhwaMessage');
@@ -54,7 +113,28 @@ document.addEventListener('DOMContentLoaded', () => {
     cancelEditButton.addEventListener('click', resetForm);
     userProgressTypeField.addEventListener('change', toggleUserProgressFields);
 
-    if (exportManhwaListButton) exportManhwaListButton.addEventListener('click', handleExportManhwaList);
+    const exportAllDataButton = document.getElementById('exportAllDataButton');
+
+    if (exportManhwaListButton) {
+        console.log('[OPTIONS] Export Manhwa List button found, attaching listener');
+        exportManhwaListButton.addEventListener('click', (e) => {
+            e.preventDefault();
+            console.log('[OPTIONS] Export Manhwa List button clicked');
+            handleExportManhwaList();
+        });
+    } else {
+        console.error('[OPTIONS] Export Manhwa List button not found!');
+    }
+    if (exportAllDataButton) {
+        console.log('[OPTIONS] Export All Data button found, attaching listener');
+        exportAllDataButton.addEventListener('click', (e) => {
+            e.preventDefault();
+            console.log('[OPTIONS] Export All Data button clicked');
+            handleExportAllData();
+        });
+    } else {
+        console.error('[OPTIONS] Export All Data button not found!');
+    }
     if (importManhwaListFile) importManhwaListFile.addEventListener('change', handleImportManhwaList);
     if (deleteAllManhwaButton) deleteAllManhwaButton.addEventListener('click', handleDeleteAllManhwa);
 
@@ -76,6 +156,14 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     loadManhwaList();
+    
+    // Verify button setup
+    console.log('[OPTIONS] Initializing...');
+    console.log('[OPTIONS] exportManhwaListButton:', exportManhwaListButton);
+    console.log('[OPTIONS] exportAllDataButton:', exportAllDataButton);
+    console.log('[OPTIONS] exportExtensionData function available:', typeof window.exportExtensionData !== 'undefined');
+    console.log('[OPTIONS] dataManagementStatus element:', dataManagementStatus);
+    
     // Initial check for Bookmarks API for the import button
     if (typeof browser !== "undefined" && typeof browser.bookmarks !== "undefined") {
         if(importFromBookmarkFolderSetupButton) importFromBookmarkFolderSetupButton.disabled = false;
@@ -102,7 +190,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const title = titleField.value.trim();
         const url = urlField.value.trim();
-        const lastReadChapter = parseFloat(lastReadChapterField.value) || 0;
+        const lastReadChapter = validateLastReadChapter(parseFloat(lastReadChapterField.value) || 0);
         
         // Logic to auto-fill selector for certain new entries if adding a new manhwa and selector is empty
         if (!editingManhwaId && latestChapterSelectorField.value.trim() === '') {
@@ -137,7 +225,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let currentList = await getStoredManhwaList();
         if (editingManhwaId) {
-            currentList = currentList.map(m => m.id === editingManhwaId ? newManhwa : m);
+            // When manually editing lastReadChapter, store timestamp so future checks ignore history from before this edit
+            const existingManhwa = currentList.find(m => m.id === editingManhwaId);
+            const updatedManhwa = { ...existingManhwa, ...newManhwa, lastReadChapterEditedAt: Date.now() };
+            currentList = currentList.map(m => m.id === editingManhwaId ? updatedManhwa : m);
         } else {
             currentList.push(newManhwa);
         }
@@ -153,7 +244,25 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function loadManhwaList() {
-        const manhwaList = await getStoredManhwaList();
+        let manhwaList = await getStoredManhwaList();
+        // Validate and clean the list when loading
+        const validatedList = validateManhwaList(manhwaList);
+        if (validatedList.length === manhwaList.length) {
+            // Check if any values were fixed
+            let needsSave = false;
+            for (let i = 0; i < validatedList.length; i++) {
+                if (validatedList[i].lastReadChapter !== manhwaList[i].lastReadChapter) {
+                    needsSave = true;
+                    break;
+                }
+            }
+            if (needsSave) {
+                await browser.storage.local.set({ manhwaList: validatedList });
+                manhwaList = validatedList;
+            }
+        } else {
+            manhwaList = validatedList;
+        }
         manhwaListContainer.innerHTML = '';
 
         if (manhwaList.length === 0) {
@@ -238,15 +347,27 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function handleExportManhwaList() {
-        const manhwaList = await getStoredManhwaList();
-        if (manhwaList.length === 0) {
-            if (dataManagementStatus) {
-                dataManagementStatus.textContent = 'No manhwa data to export.';
-                dataManagementStatus.className = 'status-message info';
-            }
-            return;
+        console.log('[OPTIONS] Export Manhwa List button clicked');
+        
+        if (dataManagementStatus) {
+            dataManagementStatus.textContent = 'Preparing export...';
+            dataManagementStatus.className = 'status-message info';
+            dataManagementStatus.classList.remove('hidden');
         }
+
         try {
+            const manhwaList = await getStoredManhwaList();
+            console.log('[OPTIONS] Retrieved manhwa list:', manhwaList.length, 'items');
+            
+            if (manhwaList.length === 0) {
+                if (dataManagementStatus) {
+                    dataManagementStatus.textContent = 'No manhwa data to export.';
+                    dataManagementStatus.className = 'status-message info';
+                    dataManagementStatus.classList.remove('hidden');
+                }
+                return;
+            }
+            
             // Explicitly map to ensure all desired fields are present and well-structured for export
             const exportableList = manhwaList.map(item => ({
                 id: item.id || Date.now().toString(), // Ensure ID exists
@@ -266,24 +387,38 @@ document.addEventListener('DOMContentLoaded', () => {
                 // Any other fields that might be part of the 'item' structure could be added here
             }));
 
+            console.log('[OPTIONS] Creating download...');
             const jsonData = JSON.stringify(exportableList, null, 2);
             const blob = new Blob([jsonData], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
             a.download = 'manhwa_checker_data.json';
+            a.style.display = 'none';
             document.body.appendChild(a);
+            
+            console.log('[OPTIONS] Triggering download...');
             a.click();
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
+            
+            // Clean up after a short delay
+            setTimeout(() => {
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                console.log('[OPTIONS] Download cleanup complete');
+            }, 100);
+            
             if (dataManagementStatus) {
                 dataManagementStatus.textContent = 'Manhwa list exported successfully!';
                 dataManagementStatus.className = 'status-message success';
+                dataManagementStatus.classList.remove('hidden');
             }
+            console.log('[OPTIONS] Export completed successfully');
         } catch (error) {
+            console.error('[OPTIONS] Error exporting manhwa list:', error);
             if (dataManagementStatus) {
                 dataManagementStatus.textContent = 'Error exporting manhwa list: ' + error.message;
                 dataManagementStatus.className = 'status-message error';
+                dataManagementStatus.classList.remove('hidden');
             }
         }
     }
@@ -333,7 +468,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!isValid) {
                     throw new Error('Imported data contains items with invalid structure or missing essential fields. Please ensure the file was exported from a compatible version of Manhwa Checker.');
                 }
-                await browser.storage.local.set({ manhwaList: importedList });
+                // Validate and clean imported data
+                const validatedList = validateManhwaList(importedList);
+                let fixedCount = 0;
+                for (let i = 0; i < validatedList.length; i++) {
+                    if (validatedList[i].lastReadChapter !== importedList[i].lastReadChapter) {
+                        fixedCount++;
+                    }
+                }
+                if (fixedCount > 0) {
+                    if (dataManagementStatus) {
+                        dataManagementStatus.textContent = `Manhwa list imported successfully! Fixed ${fixedCount} series with invalid lastReadChapter values (timestamps were reset to 0).`;
+                        dataManagementStatus.className = 'status-message success';
+                    }
+                }
+                await browser.storage.local.set({ manhwaList: validatedList });
                 loadManhwaList();
                 if (dataManagementStatus) {
                     dataManagementStatus.textContent = 'Manhwa list imported successfully!';
@@ -485,4 +634,190 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
     }
+// Handle export of all data (history, bookmarks, etc.)
+async function handleExportAllData() {
+    console.log('[OPTIONS] Export button clicked');
+    
+    if (dataManagementStatus) {
+        dataManagementStatus.textContent = 'Exporting all data (this may take a moment)...';
+        dataManagementStatus.className = 'status-message info';
+        dataManagementStatus.classList.remove('hidden');
+    }
+
+    try {
+        // Check if export function exists (from export-all-data.js)
+        if (typeof window.exportExtensionData === 'undefined') {
+            console.warn('[OPTIONS] exportExtensionData not found, defining inline version');
+            await defineExportFunction();
+        }
+
+        console.log('[OPTIONS] Calling exportExtensionData...');
+        const exportData = await window.exportExtensionData({
+            includeHistory: true,
+            includeBookmarks: true
+        });
+
+        console.log('[OPTIONS] Export completed:', exportData);
+
+        if (dataManagementStatus) {
+            const manhwaCount = exportData?.data?.extensionStorage?.manhwaList?.length || 0;
+            const historyCount = Array.isArray(exportData?.data?.browserHistory) ? exportData.data.browserHistory.length : 0;
+            const bookmarkCount = Array.isArray(exportData?.data?.bookmarks) ? exportData.data.bookmarks.length : 0;
+            
+            dataManagementStatus.textContent = `Export complete! Downloaded ${manhwaCount} manhwa, ${historyCount} history items, ${bookmarkCount} bookmarks.`;
+            dataManagementStatus.className = 'status-message success';
+            dataManagementStatus.classList.remove('hidden');
+        }
+    } catch (error) {
+        console.error('[OPTIONS] Error exporting all data:', error);
+        console.error('[OPTIONS] Error stack:', error.stack);
+        if (dataManagementStatus) {
+            dataManagementStatus.textContent = 'Error exporting all data: ' + error.message;
+            dataManagementStatus.className = 'status-message error';
+            dataManagementStatus.classList.remove('hidden');
+        }
+    }
+}
+
+// Define export function inline if not loaded from external file
+async function defineExportFunction() {
+    if (typeof window.exportExtensionData !== 'undefined') {
+        return; // Already defined
+    }
+
+    // Simplified inline version - full version is in export-all-data.js
+    window.exportExtensionData = async function(options = {}) {
+        const {
+            includeHistory = true,
+            includeBookmarks = true,
+            historyMaxResults = 100000
+        } = options;
+
+        // Get all extension storage
+        const storageData = await browser.storage.local.get(null);
+
+        const exportData = {
+            exportDate: new Date().toISOString(),
+            version: '2.0',
+            source: 'extension',
+            metadata: {
+                browserInfo: navigator.userAgent,
+                timestamp: Date.now()
+            },
+            data: {
+                extensionStorage: storageData,
+                browserHistory: null,
+                bookmarks: null
+            }
+        };
+
+        // Get browser history
+        if (includeHistory && browser.history) {
+            try {
+                const manhwaList = storageData.manhwaList || [];
+                const domains = new Set();
+                const urls = new Set();
+                
+                manhwaList.forEach(manhwa => {
+                    if (manhwa.url) {
+                        try {
+                            const url = new URL(manhwa.url);
+                            domains.add(url.hostname);
+                            urls.add(manhwa.url);
+                        } catch (e) {}
+                    }
+                });
+
+                const allHistoryItems = [];
+                for (const domain of domains) {
+                    try {
+                        const items = await browser.history.search({
+                            text: domain,
+                            maxResults: historyMaxResults,
+                            startTime: 0
+                        });
+                        allHistoryItems.push(...items);
+                    } catch (e) {}
+                }
+
+                for (const url of urls) {
+                    try {
+                        const items = await browser.history.search({
+                            text: url,
+                            maxResults: historyMaxResults,
+                            startTime: 0
+                        });
+                        allHistoryItems.push(...items);
+                    } catch (e) {}
+                }
+
+                const uniqueHistory = new Map();
+                allHistoryItems.forEach(item => {
+                    const key = `${item.url}_${item.visitTime || 0}`;
+                    if (!uniqueHistory.has(key)) {
+                        uniqueHistory.set(key, item);
+                    }
+                });
+
+                exportData.data.browserHistory = Array.from(uniqueHistory.values());
+            } catch (error) {
+                exportData.data.browserHistory = { error: error.message };
+            }
+        }
+
+        // Get bookmarks
+        if (includeBookmarks && browser.bookmarks) {
+            try {
+                const bookmarkTree = await browser.bookmarks.getTree();
+                
+                function flattenBookmarks(bookmarks, result = []) {
+                    for (const bookmark of bookmarks) {
+                        if (bookmark.url) {
+                            result.push({
+                                id: bookmark.id,
+                                title: bookmark.title,
+                                url: bookmark.url,
+                                dateAdded: bookmark.dateAdded,
+                                dateGroupModified: bookmark.dateGroupModified
+                            });
+                        }
+                        if (bookmark.children) {
+                            flattenBookmarks(bookmark.children, result);
+                        }
+                    }
+                    return result;
+                }
+
+                exportData.data.bookmarks = flattenBookmarks(bookmarkTree);
+            } catch (error) {
+                exportData.data.bookmarks = { error: error.message };
+            }
+        }
+
+        // Download
+        console.log('[EXPORT] Creating download...');
+        const jsonString = JSON.stringify(exportData, null, 2);
+        const blob = new Blob([jsonString], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `manhwa-checker-full-export-${new Date().toISOString().split('T')[0]}.json`;
+        a.style.display = 'none';
+        document.body.appendChild(a);
+        
+        console.log('[EXPORT] Triggering download...');
+        a.click();
+        
+        // Clean up after a short delay
+        setTimeout(() => {
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            console.log('[EXPORT] Download cleanup complete');
+        }, 100);
+
+        console.log('[EXPORT] Export function completed successfully');
+        return exportData;
+    };
+}
 }); 

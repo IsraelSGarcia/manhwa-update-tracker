@@ -1,5 +1,6 @@
 import zipfile
 import os
+import glob
 from datetime import datetime
 
 def compress_manhwa_tracker():
@@ -10,15 +11,24 @@ def compress_manhwa_tracker():
     timestamp = now.strftime("%m-%d %H;%M")
     
     # Create zip filename
-    zip_filename = f"{timestamp}.zip"
+    zip_filename = f"MUT {timestamp}.zip"
     
-    # Source folder to compress
-    source_folder = "manhwa-update-tracker"
+    # Source folder to compress (use extension build output)
+    source_folder = "extension"
     
     # Check if source folder exists
     if not os.path.exists(source_folder):
         print(f"Error: {source_folder} folder not found!")
+        print("Hint: Run 'npm run build:extension' first to create the extension folder.")
         return
+    
+    # Delete previous MUT zip files
+    for old_zip in glob.glob("MUT *.zip"):
+        try:
+            os.remove(old_zip)
+            print(f"Deleted previous file: {old_zip}")
+        except OSError as e:
+            print(f"Error deleting {old_zip}: {e}")
     
     print(f"Compressing {source_folder} into {zip_filename}...")
     

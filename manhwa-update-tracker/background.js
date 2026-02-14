@@ -2,6 +2,65 @@ const DEFAULT_MANHWA_LIST = [];
 // Determine environment once
 const IS_PC_ENVIRONMENT = typeof browser !== "undefined" && typeof browser.history !== "undefined" && typeof browser.history.search === 'function';
 
+// Maximum reasonable chapter number (anything higher is likely a timestamp or error)
+const MAX_REASONABLE_CHAPTER = 5000;
+
+// Function to validate and fix lastReadChapter values that look like timestamps
+function validateLastReadChapter(lastReadChapter) {
+  if (typeof lastReadChapter !== 'number' || isNaN(lastReadChapter)) {
+    return 0;
+  }
+  
+  // Check if the value looks like a Unix timestamp (in seconds or milliseconds)
+  // Timestamps in seconds are typically >= 1000000000 (year 2001)
+  // Timestamps in milliseconds are typically >= 1000000000000 (year 2001)
+  // If it's >= MAX_REASONABLE_CHAPTER and looks like a timestamp, reset it
+  if (lastReadChapter >= MAX_REASONABLE_CHAPTER) {
+    // Check if it's a timestamp: if dividing by current time gives a reasonable ratio
+    const now = Date.now(); // milliseconds
+    const nowSeconds = Math.floor(now / 1000);
+    
+    // If it's close to a timestamp (within 50 years), it's likely a timestamp
+    if ((lastReadChapter >= 1000000000 && lastReadChapter <= nowSeconds + 1576800000) || // seconds timestamp, up to 50 years from now
+        (lastReadChapter >= 1000000000000 && lastReadChapter <= now + 1576800000000)) {  // milliseconds timestamp, up to 50 years from now
+      console.warn(`[BACKGROUND] Detected timestamp-like value ${lastReadChapter} in lastReadChapter. Resetting to 0.`);
+      return 0;
+    }
+  }
+  
+  // Ensure non-negative
+  return Math.max(0, lastReadChapter);
+}
+
+// Function to validate and clean an entire manhwa list
+function validateManhwaList(manhwaList) {
+  if (!Array.isArray(manhwaList)) {
+    return [];
+  }
+  
+  let fixedCount = 0;
+  const cleanedList = manhwaList.map(item => {
+    const originalLastRead = item.lastReadChapter;
+    const fixedLastRead = validateLastReadChapter(originalLastRead);
+    
+    if (originalLastRead !== fixedLastRead) {
+      fixedCount++;
+      console.warn(`[BACKGROUND] Fixed lastReadChapter for "${item.title || item.id}": ${originalLastRead} -> ${fixedLastRead}`);
+    }
+    
+    return {
+      ...item,
+      lastReadChapter: fixedLastRead
+    };
+  });
+  
+  if (fixedCount > 0) {
+    console.log(`[BACKGROUND] Validated manhwa list: fixed ${fixedCount} series with invalid lastReadChapter values.`);
+  }
+  
+  return cleanedList;
+}
+
 async function getManhwaList() {
   try {
     let data = await browser.storage.local.get("manhwaList");
@@ -9,8 +68,26 @@ async function getManhwaList() {
       throw browser.runtime.lastError; 
     }
     
-    if (data && data.manhwaList) { 
-      return data.manhwaList;
+    if (data && data.manhwaList) {
+      // Validate and clean the list before returning
+      const validatedList = validateManhwaList(data.manhwaList);
+      
+      // If any fixes were made, save the cleaned list back
+      if (validatedList.length === data.manhwaList.length) {
+        // Only save if we actually made changes (simple check: compare JSON stringified lengths)
+        // More accurately, check if any lastReadChapter changed
+        let needsSave = false;
+        for (let i = 0; i < validatedList.length; i++) {
+          if (validatedList[i].lastReadChapter !== data.manhwaList[i].lastReadChapter) {
+            needsSave = true;
+            break;
+          }
+        }
+        if (needsSave) {
+          await saveManhwaList(validatedList);
+        }
+      }
+      return validatedList;
     } else {
       await browser.storage.local.set({ manhwaList: DEFAULT_MANHWA_LIST }); 
       if (browser.runtime.lastError) {
@@ -25,7 +102,9 @@ async function getManhwaList() {
 
 async function saveManhwaList(list) {
   try {
-    await browser.storage.local.set({ manhwaList: list });
+    // Validate and clean the list before saving
+    const validatedList = validateManhwaList(list);
+    await browser.storage.local.set({ manhwaList: validatedList });
     if (browser.runtime.lastError) {
       throw browser.runtime.lastError; 
     }
@@ -807,7 +886,13 @@ function _parseChapterFromHistoryItems(historyItems, seriesUrl, debugPrefix = "H
             chapterNumber = parseFloat(urlKeywordMatch[1]);
             parsedFrom = "URL with keyword";
         } else {
-            const urlGenericMatch = item.url.match(urlChapterRegex);
+            // Use only pathname for generic match so we never pick up query-string numbers (e.g. Cloudflare __cf_chl_rt_tk=...-1771025006-...)
+            let pathOnly = item.url;
+            try {
+              const u = new URL(item.url);
+              pathOnly = u.pathname.replace(/\/+$/, '') || '/';
+            } catch (e) { /* keep full url */ }
+            const urlGenericMatch = pathOnly.match(urlChapterRegex);
             if (urlGenericMatch && urlGenericMatch[1]) {
                 const potentialChapter = parseFloat(urlGenericMatch[1]);
                 const batoSeriesIdPattern = /(?:bato\.to\/series|mto\.to\/title)\/(\d+)/i;
@@ -815,12 +900,17 @@ function _parseChapterFromHistoryItems(historyItems, seriesUrl, debugPrefix = "H
 
                 if (historyItemBatoMatch && historyItemBatoMatch[1] === urlGenericMatch[1]) {
                     console.log(`[${debugPrefix} DEBUG] Ignored generic URL match ${potentialChapter} for Bato.to URL ${item.url} as it matches a series ID pattern in the history item URL.`);
-                } else if (!seriesUrl.endsWith(urlGenericMatch[1]) && !seriesUrl.endsWith(urlGenericMatch[1] + '/')) {
+                } else if (potentialChapter <= MAX_REASONABLE_CHAPTER && !seriesUrl.endsWith(urlGenericMatch[1]) && !seriesUrl.endsWith(urlGenericMatch[1] + '/')) {
                     chapterNumber = potentialChapter;
                     parsedFrom = "URL generic";
                 }
             }
         }
+    }
+
+    // Reject timestamp-like values (e.g. Cloudflare tokens that slipped through)
+    if (chapterNumber > MAX_REASONABLE_CHAPTER) {
+      chapterNumber = 0;
     }
 
     if (chapterNumber > 0) {
@@ -834,8 +924,70 @@ function _parseChapterFromHistoryItems(historyItems, seriesUrl, debugPrefix = "H
   return latestReadChapter;
 }
 
+// Helper: normalize hostname for comparison (www.site.com and site.com treated as same)
+function _normalizeHostname(hostname) {
+  if (!hostname) return '';
+  return hostname.replace(/^www\./i, '');
+}
+
+// Helper: extract path and slug from series URL for broader matching
+function _getSeriesPathAndSlug(seriesUrl) {
+  try {
+    const u = new URL(seriesUrl);
+    const path = u.pathname.replace(/\/+$/, '');
+    const slug = path.split('/').filter(Boolean).pop() || path;
+    return { path, slug };
+  } catch (e) {
+    return { path: '', slug: '' };
+  }
+}
+
+// Helper: safe decode for path comparison (handles encoded slugs e.g. webtoonscan)
+function _decodePathSafe(path) {
+  if (!path) return '';
+  try {
+    return decodeURIComponent(path);
+  } catch (e) {
+    return path;
+  }
+}
+
+// Helper: check if history item URL is related to series (case-insensitive path for Madara/webtoonscan etc.)
+// Uses path-prefix matching only so e.g. "but-youre-the-same-age-as-my-daughter" (translated) does not match "but-youre-the-same-age-as-my-daughter-raw".
+function _isHistoryItemRelatedToSeries(itemUrl, seriesUrl, seriesPath, seriesSlug, seriesTitle) {
+  if (!itemUrl) return false;
+  try {
+    const itemHost = _normalizeHostname(new URL(itemUrl).hostname);
+    const seriesHost = _normalizeHostname(new URL(seriesUrl).hostname);
+    if (itemHost !== seriesHost) return false;
+    // Use decoded pathnames; compare case-insensitively so different URL casing still matches
+    const itemPath = _decodePathSafe(new URL(itemUrl).pathname.replace(/\/+$/, ''));
+    const seriesPathDecoded = _decodePathSafe(seriesPath || '');
+    const itemPathLower = itemPath.toLowerCase();
+    const seriesPathLower = seriesPathDecoded.toLowerCase();
+    if (seriesPathLower && seriesPathLower.length > 3) {
+      // Strict path match: item path must equal series path or be a direct child (seriesPath/chapter-N), not a substring (e.g. seriesPath-raw)
+      if (itemPathLower === seriesPathLower || itemPathLower.startsWith(seriesPathLower + '/')) return true;
+    }
+    if (seriesSlug && seriesSlug.length > 2) {
+      const seriesSlugDecoded = _decodePathSafe(seriesSlug).toLowerCase();
+      // Slug must appear as a full path segment (preceded by / and followed by / or end), so "-raw" variant does not match
+      if (itemPathLower === seriesSlugDecoded || itemPathLower.endsWith('/' + seriesSlugDecoded) || itemPathLower.includes('/' + seriesSlugDecoded + '/')) return true;
+    }
+    const normSeries = seriesUrl.replace(/\/+$/, '');
+    if (itemUrl.startsWith(seriesUrl) || itemUrl.startsWith(normSeries + '/')) return true;
+    const itemNorm = itemUrl.replace(/^https?:\/\/www\./i, 'https://');
+    const seriesNorm = seriesUrl.replace(/^https?:\/\/www\./i, 'https://');
+    if (itemNorm.includes(seriesNorm) || itemUrl.includes(seriesUrl)) return true;
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
 // Function to get chapter from standard browser history
-async function getChapterFromHistory(seriesUrl, seriesTitle) {
+// ignoreBeforeTimestamp: if set, only consider history entries with lastVisitTime after this (ms). Used when user manually edited lastReadChapter.
+async function getChapterFromHistory(seriesUrl, seriesTitle, ignoreBeforeTimestamp = 0) {
   console.log(`[HISTORY DEBUG] getChapterFromHistory called for URL: ${seriesUrl}, Title: ${seriesTitle}`);
 
   if (typeof browser === "undefined" || typeof browser.history === "undefined") {
@@ -850,36 +1002,93 @@ async function getChapterFromHistory(seriesUrl, seriesTitle) {
 
   let latestReadChapterInHistory = 0;
   try {
-    // Step 1: Get history items from browser.history API
     const seriesHostname = new URL(seriesUrl).hostname;
+    const { path: seriesPath, slug: seriesSlug } = _getSeriesPathAndSlug(seriesUrl);
     let historyItems = [];
 
     if (seriesHostname.includes("bato.to") || seriesHostname.includes("mto.to")) {
       console.log(`[HISTORY DEBUG] Bato.to/Mto.to series. Searching history with hostname: '${seriesHostname}' and full series title: '${seriesTitle}'`);
       historyItems = await browser.history.search({
-        text: seriesHostname, // Broader search for Bato
-        maxResults: 100, // Potentially more items to sift through
+        text: seriesHostname,
+        maxResults: 100000,
         startTime: 0 
       });
-      // Further filter in memory because 'text' search on hostname alone can be too broad.
-      // We need items that are likely related to *any* series on that host,
-      // and then _parseChapterFromHistoryItems will use the specific seriesTitle.
-      // This is a bit of a heuristic. The title check in _parseChapterFromHistoryItems becomes crucial.
-      historyItems = historyItems.filter(hItem => hItem.title && hItem.title.toLowerCase().includes(seriesTitle.toLowerCase().substring(0, Math.min(seriesTitle.length, 20)))); // Match first 20 chars of title
-       console.log(`[HISTORY DEBUG] Found ${historyItems.length} history items potentially related to '${seriesTitle}' on host '${seriesHostname}' after initial filter.`);
-        } else {
-      const searchText = seriesUrl; 
-      console.log(`[HISTORY DEBUG] Searching browser history with searchText: '${searchText}' (using seriesUrl)`);
-      historyItems = await browser.history.search({
-          text: searchText, 
-          maxResults: 50, 
-          startTime: 0 
-      });
+      historyItems = historyItems.filter(hItem => hItem.title && hItem.title.toLowerCase().includes(seriesTitle.toLowerCase().substring(0, Math.min(seriesTitle.length, 20))));
+      console.log(`[HISTORY DEBUG] Found ${historyItems.length} history items potentially related to '${seriesTitle}' on host '${seriesHostname}' after initial filter.`);
+    } else {
+      const seenUrls = new Set();
+      const allCandidates = [];
+      allCandidates.push(...(await browser.history.search({ text: seriesUrl, maxResults: 100000, startTime: 0 })));
+      allCandidates.push(...(await browser.history.search({ text: seriesHostname, maxResults: 100000, startTime: 0 })));
+      const altHost = seriesHostname.startsWith('www.') ? seriesHostname.slice(4) : 'www.' + seriesHostname;
+      allCandidates.push(...(await browser.history.search({ text: altHost, maxResults: 100000, startTime: 0 })));
+      const normPath = seriesPath || new URL(seriesUrl).pathname.replace(/\/+$/, '');
+      const slug = seriesSlug || normPath.split('/').filter(Boolean).pop() || '';
+      // Madara/WordPress (e.g. webtoonscan): chapter URLs live under series path; search by path and by slug to find chapter pages
+      if (normPath && normPath.length > 10) {
+        allCandidates.push(...(await browser.history.search({ text: normPath, maxResults: 100000, startTime: 0 })));
+      }
+      if (slug && slug.length > 8) {
+        allCandidates.push(...(await browser.history.search({ text: slug, maxResults: 100000, startTime: 0 })));
+      }
+      const seriesHostNorm = _normalizeHostname(seriesHostname);
+      for (const h of allCandidates) {
+        if (seenUrls.has(h.url)) continue;
+        // Only consider history from the same host so we don't mix series (e.g. "My Daughter" vs "But You're The Same Age As My Daughter" when slug is "my-daughter")
+        try {
+          const itemHostNorm = _normalizeHostname(new URL(h.url).hostname);
+          if (itemHostNorm !== seriesHostNorm) continue;
+        } catch (e) { continue; }
+        let related = _isHistoryItemRelatedToSeries(h.url, seriesUrl, normPath, slug, seriesTitle);
+        if (!related && normPath && h.url) {
+          try {
+            const itemPath = _decodePathSafe(new URL(h.url).pathname.replace(/\/+$/, '')).toLowerCase();
+            const normPathLower = normPath.toLowerCase();
+            if (itemPath === normPathLower || itemPath.startsWith(normPathLower + '/')) related = true;
+          } catch (e) { /* skip */ }
+        }
+        if (!related && slug && slug.length > 2 && h.url) {
+          try {
+            const itemPath = _decodePathSafe(new URL(h.url).pathname.replace(/\/+$/, '')).toLowerCase();
+            const slugLower = slug.toLowerCase();
+            if (itemPath === slugLower || itemPath.endsWith('/' + slugLower) || itemPath.includes('/' + slugLower + '/')) related = true;
+          } catch (e) { /* skip */ }
+        }
+        if (!related && seriesTitle && h.title && h.title.toLowerCase().includes((seriesTitle || '').toLowerCase().substring(0, Math.min((seriesTitle || '').length, 20)))) related = true;
+        if (related) {
+          seenUrls.add(h.url);
+          historyItems.push(h);
+        }
+      }
+      // Fallback for Madara/webtoonscan: if still no items, accept any same-host URL whose path is series path or series path + / (chapter URL)
+      if (historyItems.length === 0 && normPath) {
+        const seriesPathLower = _decodePathSafe(normPath).toLowerCase();
+        for (const h of allCandidates) {
+          if (seenUrls.has(h.url)) continue;
+          try {
+            const itemHost = _normalizeHostname(new URL(h.url).hostname);
+            const seriesHost = _normalizeHostname(seriesHostname);
+            if (itemHost !== seriesHost) continue;
+            const itemPath = _decodePathSafe(new URL(h.url).pathname.replace(/\/+$/, '')).toLowerCase();
+            if (itemPath === seriesPathLower || itemPath.startsWith(seriesPathLower + '/')) {
+              seenUrls.add(h.url);
+              historyItems.push(h);
+            }
+          } catch (e) { /* skip */ }
+        }
+        if (historyItems.length > 0) {
+          console.log(`[HISTORY DEBUG] Fallback path-prefix match found ${historyItems.length} items for ${seriesHostname}`);
+        }
+      }
+      console.log(`[HISTORY DEBUG] Found ${historyItems.length} history items for non-Bato series (host: ${seriesHostname})`);
     }
-    console.log(`[HISTORY DEBUG] Found ${historyItems.length} history items from browser search for processing.`);
 
-    // Step 2: Process these items using the shared parser
-    // Pass seriesTitle to _parseChapterFromHistoryItems for Bato/Mto matching refinement.
+    if (ignoreBeforeTimestamp > 0) {
+      const before = historyItems.length;
+      historyItems = historyItems.filter(h => (h.lastVisitTime || 0) > ignoreBeforeTimestamp);
+      console.log(`[HISTORY DEBUG] Filtered to ${historyItems.length} items after ${ignoreBeforeTimestamp} (ignoring ${before - historyItems.length} pre-edit entries).`);
+    }
+
     latestReadChapterInHistory = _parseChapterFromHistoryItems(historyItems, seriesUrl, "HISTORY", seriesTitle);
 
   } catch (error) {
@@ -890,7 +1099,8 @@ async function getChapterFromHistory(seriesUrl, seriesTitle) {
 }
 
 // New function to get chapter from custom extension history
-async function getChapterFromExtensionHistory(seriesUrl, seriesTitle) {
+// ignoreBeforeTimestamp: if set, only consider history entries with timestamp after this (ms). Used when user manually edited lastReadChapter.
+async function getChapterFromExtensionHistory(seriesUrl, seriesTitle, ignoreBeforeTimestamp = 0) {
   console.log(`[CUSTOM HISTORY DEBUG] getChapterFromExtensionHistory called for URL: ${seriesUrl}, Title: ${seriesTitle}`);
   if (!seriesUrl) {
     console.log("[CUSTOM HISTORY DEBUG] Exiting getChapterFromExtensionHistory: seriesUrl is null or empty.");
@@ -915,21 +1125,40 @@ async function getChapterFromExtensionHistory(seriesUrl, seriesTitle) {
         console.log(`[CUSTOM HISTORY DEBUG] Bato.to/Mto.to series. Filtering by hostname: ${seriesHostname} for series starting with ${seriesUrl}`);
         relevantHistoryItemsForSeries = fullCustomHistory.filter(hItem => {
             try {
+                if (!hItem.url) return false;
+                if (ignoreBeforeTimestamp > 0 && (hItem.timestamp || 0) <= ignoreBeforeTimestamp) return false;
                 // For Bato/Mto, we check hostname and then the parsing logic inside _parseChapterFromHistoryItems
                 // will attempt to link based on title or chapter ID in URL, since chapter URLs aren't nested.
-                // The seriesUrl is still passed to _parseChapterFromHistoryItems for context (e.g. series ID check).
-                return hItem.url && new URL(hItem.url).hostname === seriesHostname;
+                return new URL(hItem.url).hostname === seriesHostname;
             } catch (e) {
                 console.warn(`[CUSTOM HISTORY DEBUG] Error during Bato/Mto URL check in filter (hItem.url: ${hItem.url}):`, e.message);
                 return false;
             }
         });
     } else {
-        console.log(`[CUSTOM HISTORY DEBUG] Standard site. Filtering by seriesUrl prefix: ${seriesUrl}`);
+        const { path: seriesPath, slug: seriesSlug } = _getSeriesPathAndSlug(seriesUrl);
+        const normSeriesUrl = seriesUrl.replace(/\/+$/, '');
+        console.log(`[CUSTOM HISTORY DEBUG] Standard site. Filtering by seriesUrl/path/slug: ${seriesUrl}`);
+        const seriesPathDecoded = _decodePathSafe(seriesPath || '');
+        const seriesSlugDecoded = _decodePathSafe(seriesSlug || '');
+        const seriesPathLower = seriesPathDecoded.toLowerCase();
+        const seriesSlugLower = seriesSlugDecoded.toLowerCase();
         relevantHistoryItemsForSeries = fullCustomHistory.filter(hItem => {
             try {
-                return hItem.url && hItem.url.startsWith(seriesUrl);
-    } catch (e) {
+                if (!hItem.url) return false;
+                if (ignoreBeforeTimestamp > 0 && (hItem.timestamp || 0) <= ignoreBeforeTimestamp) return false;
+                if (hItem.url.startsWith(seriesUrl) || hItem.url.startsWith(normSeriesUrl + '/')) return true;
+                const itemHost = _normalizeHostname(new URL(hItem.url).hostname);
+                const host = _normalizeHostname(seriesHostname);
+                if (itemHost !== host) return false;
+                const itemPath = _decodePathSafe(new URL(hItem.url).pathname.replace(/\/+$/, ''));
+                const itemPathLower = itemPath.toLowerCase();
+                if (seriesPathLower && (itemPathLower.includes(seriesPathLower) || itemPathLower === seriesPathLower || itemPathLower.startsWith(seriesPathLower + '/'))) return true;
+                if (seriesSlugLower && seriesSlugLower.length > 2 && itemPathLower.includes(seriesSlugLower)) return true;
+                const itemNorm = hItem.url.replace(/^https?:\/\/www\./i, 'https://');
+                const seriesNorm = seriesUrl.replace(/^https?:\/\/www\./i, 'https://');
+                return itemNorm.includes(seriesNorm) || hItem.url.includes(seriesUrl);
+            } catch (e) {
                 console.warn(`[CUSTOM HISTORY DEBUG] Error during standard URL check in filter (seriesUrl: ${seriesUrl}, hItem.url: ${hItem.url}):`, e.message);
                 return false;
             }
@@ -1033,6 +1262,15 @@ async function checkAllManhwa(options = {}) {
       return;
     }
 
+    // Helper to extract hostname from URL for grouping by website
+    function getHostname(url) {
+      try {
+        return new URL(url).hostname;
+      } catch {
+        return url || "unknown";
+      }
+    }
+
     // Helper function to process a single manhwa item
     async function processSingleManhwa(item, index, totalCount) {
       const progressMessage = `Checking ${item.title} (${index + 1}/${totalCount})...`;
@@ -1043,17 +1281,17 @@ async function checkAllManhwa(options = {}) {
 
       let latestChapterOnSite = null;
       let htmlContent = null;
-      let effectiveLastReadChapter = item.lastReadChapter || 0;
+      let effectiveLastReadChapter = validateLastReadChapter(item.lastReadChapter || 0);
       let chapterFromHistory = 0; 
       let historySourceAttempted = globalHistorySource;
 
       try {
         if (IS_PC_ENVIRONMENT) {
           console.log(`[BACKGROUND] Using ${historySourceAttempted} for ${item.title}`);
-          chapterFromHistory = await getChapterFromHistory(item.url, item.title);
+          chapterFromHistory = await getChapterFromHistory(item.url, item.title, item.lastReadChapterEditedAt || 0);
         } else {
           console.log(`[BACKGROUND] Using ${historySourceAttempted} for ${item.title}`);
-          chapterFromHistory = await getChapterFromExtensionHistory(item.url, item.title);
+          chapterFromHistory = await getChapterFromExtensionHistory(item.url, item.title, item.lastReadChapterEditedAt || 0);
         }
 
         if (chapterFromHistory > 0) {
@@ -1064,7 +1302,7 @@ async function checkAllManhwa(options = {}) {
         
         if (chapterFromHistory > effectiveLastReadChapter) {
           console.log(`[BACKGROUND] Updating last read for ${item.title} from history (${historySourceAttempted}): ${chapterFromHistory} (was ${effectiveLastReadChapter})`);
-          effectiveLastReadChapter = chapterFromHistory;
+          effectiveLastReadChapter = validateLastReadChapter(chapterFromHistory);
           item.lastReadChapter = effectiveLastReadChapter;
           updatedManhwaInfoForStorage = true;
         }
@@ -1112,6 +1350,7 @@ async function checkAllManhwa(options = {}) {
       }
 
       const folderName = item.bookmarkFolderName || "_NoFolder_";
+      const seriesCheckedAt = new Date().toISOString();
       const processedManhwaInfo = {
         id: item.id,
         title: item.title,
@@ -1119,7 +1358,8 @@ async function checkAllManhwa(options = {}) {
         latestChapterOnSite: latestChapterOnSite, 
         lastReadChapter: effectiveLastReadChapter,
         bookmarkFolderName: item.bookmarkFolderName, 
-        historySourceUsed: historySourceAttempted
+        historySourceUsed: historySourceAttempted,
+        checkedAt: seriesCheckedAt
       };
 
       // Send real-time update for this series
@@ -1132,7 +1372,7 @@ async function checkAllManhwa(options = {}) {
         hasUpdate: latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter,
         timestamp: new Date().toISOString(),
         bookmarkFolderName: item.bookmarkFolderName,
-        checkedAt: new Date().toISOString()
+        checkedAt: seriesCheckedAt
       };
 
       // Send real-time update to UI
@@ -1175,87 +1415,144 @@ async function checkAllManhwa(options = {}) {
       }
     }
 
-    // Separate Omega Scans from other sites for batch processing
-    const omegaItems = manhwaList.filter(item => item.url.includes("omegascans.org"));
-    const nonOmegaItems = manhwaList.filter(item => !item.url.includes("omegascans.org"));
-    
-    console.log(`[BACKGROUND] 🔥 Processing strategy: ${nonOmegaItems.length} non-Omega series first, then ${omegaItems.length} Omega series in batch`);
+    // Group manhwa by website (hostname) for per-site probe phase
+    const byHostname = {};
+    for (const item of manhwaList) {
+      const h = getHostname(item.url);
+      if (!byHostname[h]) byHostname[h] = [];
+      byHostname[h].push(item);
+    }
+    const hostnames = Object.keys(byHostname);
+    const totalCount = manhwaList.length;
+    console.log(`[BACKGROUND] Found ${hostnames.length} website(s): ${hostnames.join(", ")}`);
 
-    // Process non-Omega sites first (faster, more reliable)
-    if (nonOmegaItems.length > 0) {
-      console.log(`[BACKGROUND] 📡 Processing ${nonOmegaItems.length} non-Omega series...`);
-      
-      const batchSize = 50;
-      const totalNonOmega = nonOmegaItems.length;
-      let processedCount = 0;
+    // Phase 1: Probe each website with ONE series first (site may be slow or down)
+    const probeResults = await Promise.all(hostnames.map(async (hostname) => {
+      const items = byHostname[hostname];
+      const probeItem = items[0];
+      const isOmega = hostname.includes("omegascans.org");
+      let works = false;
+      let probeResult = null;
 
-      for (let i = 0; i < nonOmegaItems.length; i += batchSize) {
-        const batch = nonOmegaItems.slice(i, i + batchSize);
-        
-        const batchPromises = batch.map((item, batchIndex) => 
-          processSingleManhwa(item, i + batchIndex, totalNonOmega)
-        );
-        
-        const batchResults = await Promise.all(batchPromises);
-        processedCount += batch.length;
-        
-        // Process results
-        for (const result of batchResults) {
-          if (result.type === 'new') {
-            newChapterDetails.push(result.updateInfo);
-            if (!newChaptersByFolder[result.folderName]) {
-              newChaptersByFolder[result.folderName] = [];
-            }
-            newChaptersByFolder[result.folderName].push(result.processedInfo);
-          } else {
-            if (!noNewChaptersByFolder[result.folderName]) {
-              noNewChaptersByFolder[result.folderName] = [];
-            }
-            noNewChaptersByFolder[result.folderName].push(result.processedInfo);
+      if (browser && browser.runtime) {
+        browser.runtime.sendMessage({
+          command: "updateCheckStatus",
+          status: `Probing ${hostname} (1 series)...`,
+          source: "background"
+        });
+      }
+      console.log(`[BACKGROUND] 🔍 Probing ${hostname} with "${probeItem.title}"...`);
+
+      if (isOmega) {
+        const chapter = await parseLatestChapterFromOmegaScansAPI(probeItem);
+        works = chapter !== null;
+      } else {
+        probeResult = await processSingleManhwa(probeItem, 0, totalCount);
+        works = probeResult.processedInfo.latestChapterOnSite !== null;
+      }
+
+      if (works) {
+        console.log(`[BACKGROUND] ✅ Probe passed for ${hostname}`);
+      } else {
+        console.log(`[BACKGROUND] ⏭️ Skipping ${hostname} - probe failed (site may be down or slow)`);
+      }
+      return { hostname, items, isOmega, works, probeResult };
+    }));
+
+    // Mark skipped websites' series as unchecked (site unavailable)
+    for (const pr of probeResults) {
+      if (!pr.works) {
+        for (const item of pr.items) {
+          const folderName = item.bookmarkFolderName || "_NoFolder_";
+          if (!noNewChaptersByFolder[folderName]) noNewChaptersByFolder[folderName] = [];
+          const processedInfo = {
+            id: item.id,
+            title: item.title,
+            url: item.url,
+            latestChapterOnSite: null,
+            lastReadChapter: validateLastReadChapter(item.lastReadChapter || 0),
+            bookmarkFolderName: item.bookmarkFolderName,
+            historySourceUsed: "Skipped (site probe failed)",
+            checkedAt: new Date().toISOString()
+          };
+          noNewChaptersByFolder[folderName].push(processedInfo);
+          if (browser && browser.runtime) {
+            browser.runtime.sendMessage({
+              command: "seriesUpdateChecked",
+              seriesUpdate: {
+                id: item.id,
+                title: item.title,
+                url: item.url,
+                latestChapterOnSite: null,
+                lastReadChapter: processedInfo.lastReadChapter,
+                hasUpdate: false,
+                timestamp: new Date().toISOString(),
+                bookmarkFolderName: item.bookmarkFolderName,
+                checkedAt: processedInfo.checkedAt
+              },
+              source: "background"
+            });
           }
-        }
-        
-        if (browser && browser.runtime) {
-          browser.runtime.sendMessage({ 
-            command: "updateCheckStatus", 
-            status: `Processed ${processedCount}/${totalNonOmega} non-Omega sites...`, 
-            source: "background" 
-          });
         }
       }
     }
 
-    // Now batch process all Omega Scans series at once with infinite retries
-    if (omegaItems.length > 0) {
-      console.log(`[BACKGROUND] 🔥 Starting Omega Scans batch processing for ${omegaItems.length} series...`);
-      
+    // Phase 2: Process only websites that passed the probe
+    const omegaItems = probeResults.filter(pr => pr.works && pr.isOmega).flatMap(pr => pr.items);
+    const nonOmegaPassed = probeResults.filter(pr => pr.works && !pr.isOmega);
+    const nonOmegaProbeResults = nonOmegaPassed.map(pr => pr.probeResult);
+    const nonOmegaRestItems = nonOmegaPassed.flatMap(pr => pr.items.slice(1));
+
+    console.log(`[BACKGROUND] 🔥 Processing ${omegaItems.length} Omega + ${nonOmegaProbeResults.length + nonOmegaRestItems.length} non-Omega series (from sites that passed probe)`);
+
+    // Process non-Omega: include probe results + process remaining items in parallel
+    const nonOmegaResults = [
+      ...nonOmegaProbeResults,
+      ...(nonOmegaRestItems.length > 0
+        ? await Promise.all(nonOmegaRestItems.map((item, i) => processSingleManhwa(item, nonOmegaProbeResults.length + i, totalCount)))
+        : [])
+    ];
+    const omegaResults = omegaItems.length > 0 ? await batchProcessOmegaScans(omegaItems) : new Map();
+
+    // Process non-Omega results
+    if (nonOmegaResults.length > 0) {
       if (browser && browser.runtime) {
-        browser.runtime.sendMessage({ 
-          command: "updateCheckStatus", 
-          status: `Processing ${omegaItems.length} Omega Scans series (API mode)...`, 
-          source: "background" 
+        browser.runtime.sendMessage({
+          command: "updateCheckStatus",
+          status: `Processed ${nonOmegaResults.length} non-Omega + ${omegaItems.length} Omega series...`,
+          source: "background"
         });
       }
+      for (const result of nonOmegaResults) {
+        if (result.type === 'new') {
+          newChapterDetails.push(result.updateInfo);
+          if (!newChaptersByFolder[result.folderName]) newChaptersByFolder[result.folderName] = [];
+          newChaptersByFolder[result.folderName].push(result.processedInfo);
+        } else {
+          if (!noNewChaptersByFolder[result.folderName]) noNewChaptersByFolder[result.folderName] = [];
+          noNewChaptersByFolder[result.folderName].push(result.processedInfo);
+        }
+      }
+    }
 
-      const omegaResults = await batchProcessOmegaScans(omegaItems);
-      
-      // Process Omega results
+    // Process Omega results and merge into groups
+    if (omegaItems.length > 0) {
       for (const item of omegaItems) {
         let latestChapterOnSite = omegaResults.get(item.url);
-        let effectiveLastReadChapter = item.lastReadChapter || 0;
+        let effectiveLastReadChapter = validateLastReadChapter(item.lastReadChapter || 0);
         let chapterFromHistory = 0;
         let historySourceAttempted = globalHistorySource;
 
         // Get history for this Omega series
         try {
           if (IS_PC_ENVIRONMENT) {
-            chapterFromHistory = await getChapterFromHistory(item.url, item.title);
+            chapterFromHistory = await getChapterFromHistory(item.url, item.title, item.lastReadChapterEditedAt || 0);
           } else {
-            chapterFromHistory = await getChapterFromExtensionHistory(item.url, item.title);
+            chapterFromHistory = await getChapterFromExtensionHistory(item.url, item.title, item.lastReadChapterEditedAt || 0);
           }
 
           if (chapterFromHistory > effectiveLastReadChapter) {
-            effectiveLastReadChapter = chapterFromHistory;
+            effectiveLastReadChapter = validateLastReadChapter(chapterFromHistory);
             item.lastReadChapter = effectiveLastReadChapter;
             updatedManhwaInfoForStorage = true;
           }
@@ -1264,6 +1561,7 @@ async function checkAllManhwa(options = {}) {
         }
 
         const folderName = item.bookmarkFolderName || "_NoFolder_";
+        const omegaCheckedAt = new Date().toISOString();
         const processedManhwaInfo = {
           id: item.id,
           title: item.title,
@@ -1271,7 +1569,8 @@ async function checkAllManhwa(options = {}) {
           latestChapterOnSite: latestChapterOnSite, 
           lastReadChapter: effectiveLastReadChapter,
           bookmarkFolderName: item.bookmarkFolderName, 
-          historySourceUsed: historySourceAttempted
+          historySourceUsed: historySourceAttempted,
+          checkedAt: omegaCheckedAt
         };
 
         // Send real-time update for this Omega series
@@ -1284,7 +1583,7 @@ async function checkAllManhwa(options = {}) {
           hasUpdate: latestChapterOnSite !== null && latestChapterOnSite > effectiveLastReadChapter,
           timestamp: new Date().toISOString(),
           bookmarkFolderName: item.bookmarkFolderName,
-          checkedAt: new Date().toISOString()
+          checkedAt: omegaCheckedAt
         };
 
         // Send real-time update to UI
@@ -1492,8 +1791,8 @@ browser.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
       history.push({ url: tab.url, title: tab.title, timestamp: Date.now() });
       
       // Limit history size to prevent excessive storage use
-      if (history.length > 200) { // Keep the last 200 relevant history items
-        history = history.slice(history.length - 200);
+      if (history.length > 2000) { // Keep the last 2000 relevant history items
+        history = history.slice(history.length - 2000);
       }
 
       await browser.storage.local.set({ manhwaExtensionHistory: history });

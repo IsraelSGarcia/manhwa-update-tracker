@@ -1,5 +1,21 @@
 # Manhwa Update Tracker
 
+> **Note:** This project now supports both browser extension and website versions using a shared codebase. See [docs/QUICK_START.md](docs/QUICK_START.md) for quick start guide.
+
+## 📚 Documentation
+
+All documentation is in the `docs/` folder:
+
+- **[Quick Start Guide](docs/QUICK_START.md)** - Get started quickly
+- **[Build Extension Guide](docs/BUILD_EXTENSION.md)** - How to build and package the extension
+- **[Export Data Guide](docs/EXPORT_DATA.md)** - How to export extension data (step-by-step)
+- **[Shared Codebase Guide](docs/SHARED_CODEBASE.md)** - Architecture and details  
+- **[Usage Guide](docs/USAGE.md)** - How to use export/import features
+
+---
+
+# Manhwa Update Tracker
+
 ## 📜 Table of Contents
 
 1.  [Overview](#overview)

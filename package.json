@@ -1,0 +1,26 @@
+{
+  "name": "manhwa-checker",
+  "version": "1.0.0",
+  "description": "Shared codebase for Manhwa Checker extension and website",
+  "type": "module",
+  "scripts": {
+    "build:extension": "node scripts/build-extension.cjs",
+    "dev:website": "node website/server.cjs",
+    "export:data": "node scripts/export-extension-data.js",
+    "compress": "python scripts/compress_manhwa_tracker.py",
+    "build": "python scripts/build_and_package.py"
+  },
+  "keywords": [
+    "manhwa",
+    "manga",
+    "tracker",
+    "extension",
+    "website"
+  ],
+  "author": "",
+  "license": "GPL-3.0",
+  "devDependencies": {
+    "chokidar": "^3.5.3",
+    "ws": "^8.14.2"
+  }
+}

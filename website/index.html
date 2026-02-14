@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Manhwa Checker - Website</title>
+  <link rel="stylesheet" href="../src/ui/style.css">
+  <style>
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      box-sizing: border-box;
+    }
+
+    .page-content-wrapper {
+      max-width: 800px;
+      width: 100%;
+      margin-top: 20px;
+      margin-bottom: 20px;
+    }
+
+    .data-import-section {
+      margin-bottom: 2rem;
+      padding: 1.5rem;
+      background-color: rgba(225, 235, 250, 0.7);
+      border: 1px solid rgba(150, 180, 220, 0.5);
+      border-radius: 6px;
+    }
+
+    .environment-badge {
+      display: inline-block;
+      padding: 0.25rem 0.75rem;
+      background-color: #3d9dff;
+      color: white;
+      border-radius: 4px;
+      font-size: 0.85rem;
+      margin-left: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="page-content-wrapper section">
+    <h3>Manhwa Checker - Website Version <span class="environment-badge">DEV MODE</span></h3>
+    
+    <div class="data-import-section">
+      <h4>Import Extension Data</h4>
+      <p>To simulate the extension experience, import your exported data:</p>
+      <input type="file" id="importDataFile" accept=".json" style="margin-bottom: 1rem;">
+      <button id="importDataButton" class="button">Import Data</button>
+      <div id="importStatus" class="status-message info hidden" style="margin-top: 1rem;"></div>
+    </div>
+
+    <div id="app-container">
+      <!-- Main app content will be loaded here -->
+      <p>Import extension data to get started, or the app will run with empty data.</p>
+    </div>
+  </div>
+
+  <!-- Load shared code -->
+  <script type="module" src="app.js"></script>
+</body>
+</html>
