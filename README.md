@@ -1,20 +1,31 @@
 # Manhwa Update Tracker
 
-> **Note:** This project now supports both browser extension and website versions using a shared codebase. See [docs/QUICK_START.md](docs/QUICK_START.md) for quick start guide.
+> **Note:** This project supports **both a browser extension (Chrome/Firefox)** and a **standalone website** using a shared codebase (`src/`), plus optional Firefox/Selenium browser automation (`browser-automation/`).
 
 ## 📚 Documentation
 
-All documentation is in the `docs/` folder:
+All detailed guides are in the `docs/` folder:
 
-- **[Quick Start Guide](docs/QUICK_START.md)** - Get started quickly
-- **[Build Extension Guide](docs/BUILD_EXTENSION.md)** - How to build and package the extension
-- **[Export Data Guide](docs/EXPORT_DATA.md)** - How to export extension data (step-by-step)
-- **[Shared Codebase Guide](docs/SHARED_CODEBASE.md)** - Architecture and details  
-- **[Usage Guide](docs/USAGE.md)** - How to use export/import features
+- **[Quick Start Guide](docs/QUICK_START.md)** — Get started quickly with the extension and website
+- **[Build Extension Guide](docs/BUILD_EXTENSION.md)** — How to build and package the extension
+- **[Export Data Guide](docs/EXPORT_DATA.md)** — How to export extension data step-by-step
+- **[Shared Codebase Guide](docs/SHARED_CODEBASE.md)** — Architecture (`src/`, `website/`, `scripts/`)
+- **[Troubleshooting Export](docs/TROUBLESHOOTING_EXPORT.md)** — Common data export fixes
+- **[Usage Guide](docs/USAGE.md)** — How to use export/import features
+
+## 🛠️ Workspace Scripts (`package.json`)
+
+```bash
+npm install
+
+npm run build:extension   # Build extension bundle from shared src/ + manhwa-update-tracker/
+npm run dev:website       # Start local website dev server with WebSocket hot-reload
+npm run export:data       # Run extension data export helper
+npm run compress          # Package extension archive (scripts/compress_manhwa_tracker.py)
+npm run build             # Full build & package pipeline (scripts/build_and_package.py)
+```
 
 ---
-
-# Manhwa Update Tracker
 
 ## 📜 Table of Contents
 
@@ -74,7 +85,7 @@ This extension is primarily intended for development or personal use as it is no
 **Method 1: Loading Unpacked (Recommended for Development & Most Users)**
 
 1.  **Download/Clone the Source Code:**
-    *   Clone this repository to a local directory: `git clone https://github.com/your-username/manhwa-update-tracker.git` (replace with your actual repository URL if different).
+    *   Clone this repository to a local directory: `git clone https://github.com/IsraelSGarcia/manhwa-update-tracker.git`
     *   Alternatively, download the source code as a ZIP file from GitHub (usually via the "Code" button -> "Download ZIP") and extract it to a local directory.
 2.  **Open Your Browser's Extension Page:**
     *   **Chrome / Edge / Other Chromium-based browsers:** Navigate to `chrome://extensions` or `edge://extensions`.
